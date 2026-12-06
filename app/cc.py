@@ -977,7 +977,8 @@ def prune_plain_chats(now: float | None = None) -> int:
     cut = now - PLAIN_CHAT_DAYS * 86400
     with _lock:
         s = load()
-        old = {c["id"] for c in s["chats"] if not c.get("project") and c.get("status") not in ("running", "question")
+        old = {c["id"] for c in s["chats"] if not c.get("project") and not c.get("src")       # imported: never
+               and c.get("status") not in ("running", "question")
                and (c.get("opened") or c.get("updated") or c.get("created") or now) < cut}
         if not old:
             return 0
@@ -1902,6 +1903,12 @@ def _update_chat(cid: str, fn) -> dict | None:
         return c
 
 
+def _with_history(c: dict | None, msg: dict | None) -> dict | None:
+    """A chat imported from ChatGPT / Grok / Claude (app/chats_io.py): its first turn here carries the old conversation."""
+    from . import chats_io
+    return chats_io.with_history(c, msg)
+
+
 def _prompt_for(msg: dict) -> str:
     text = msg.get("text") or ""
     fl = [guest_path(f) or f for f in msg.get("files") or []]
@@ -1919,7 +1926,7 @@ def run_turn(cid: str, timeout: float = 3600) -> str:
     c = _chat(s, cid)
     if not c or not c.get("pending"):
         raise ve_llm.LlmError("нечего отправлять")
-    msg = next((m for m in messages(cid) if m["id"] == c["pending"]), None)
+    msg = _with_history(c, next((m for m in messages(cid) if m["id"] == c["pending"]), None))
     if not msg:
         raise ve_llm.LlmError("сообщение не найдено")
     vm = (ve_llm.vm_pick() or {})
@@ -2053,7 +2060,7 @@ def run_turn_cli(cid: str, timeout: float = 3600) -> str:
     mod = cli_mod(eng)
     if not c or not c.get("pending"):
         raise RuntimeError("нечего отправлять")
-    msg = next((m for m in messages(cid) if m["id"] == c["pending"]), None)
+    msg = _with_history(c, next((m for m in messages(cid) if m["id"] == c["pending"]), None))
     if not msg:
         raise RuntimeError("сообщение не найдено")
     text = msg.get("text") or ""
@@ -2127,7 +2134,7 @@ def run_turn_pc(cid: str, timeout: float = 3600) -> str:
     c = _chat(load(), cid)
     if not c or not c.get("pending"):
         raise PcError("нечего отправлять")
-    msg = next((m for m in messages(cid) if m["id"] == c["pending"]), None)
+    msg = _with_history(c, next((m for m in messages(cid) if m["id"] == c["pending"]), None))
     if not msg:
         raise PcError("сообщение не найдено")
     h = pc_remote.health(max_age=5)
@@ -2224,7 +2231,7 @@ def run_turn_hub(cid: str, timeout: float = 3600) -> str:
     c = _chat(load(), cid)
     if not c or not c.get("pending"):
         raise PcError("нечего отправлять")
-    msg = next((m for m in messages(cid) if m["id"] == c["pending"]), None)
+    msg = _with_history(c, next((m for m in messages(cid) if m["id"] == c["pending"]), None))
     if not msg:
         raise PcError("сообщение не найдено")
     paths = [Path(f) for f in msg.get("files") or [] if Path(f).is_file()]

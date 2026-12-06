@@ -1241,6 +1241,8 @@ body.mode-cc.cc-panel-open .ccsk { opacity:1; transform:none; pointer-events:aut
 #set-imgapi .stx small#set-imgapi-tok { white-space:normal; overflow-wrap:anywhere; font-size:12.5px; }
 #set-imgapi .sbtns { flex-wrap:wrap; justify-content:flex-end; max-width:230px; }
 #set-imgapi .stx small { white-space:normal; }
+#set-chats .stx small { white-space:normal; }
+#set-chats .sbtns { flex-wrap:wrap; justify-content:flex-end; max-width:300px; }
 
 /* ================= HIV-14: IMG as a chat + editor ================= */
 #view-img .ibar .send.enter.stopping { width:44px; margin-left:0; opacity:1; transform:none; pointer-events:auto;

@@ -35,6 +35,9 @@ def create_app() -> Flask:
     app.register_blueprint(devices.bp)
     app.register_blueprint(perms.bp)
     app.register_blueprint(hub.bp)
+    from . import chats_io            # chats from ChatGPT / Grok / Claude: import, export, reading the sites
+    app.register_blueprint(chats_io.blueprint())
+    chats_io.start()
 
     @app.get("/")
     def index():

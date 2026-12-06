@@ -894,6 +894,68 @@ $("set-perms").addEventListener("click", e => {
 });
 window.addEventListener("focus", () => { if (!$("settings").classList.contains("hidden")) VG.perms.load(); });
 
+/* ---------- Settings → «Чаты» (app/chats_io.py, Dima 2026-12-06): per AI — import a file, export a zip; Grok and
+   ChatGPT also read the site (sign in yourself in the site's window, then every 30 min) ---------- */
+VG.chats = {
+  ROWS: [
+    { e: "claude", t: "Claude Code", s: "Импорт выгрузки claude.ai, ChatGPT, Grok или VG — чаты появятся во вкладке CC" },
+    { e: "grok", site: "grok", t: "Grok", s: "Чаты и проекты grok.com — во вкладке GROK" },
+    { e: "codex", site: "chatgpt", t: "ChatGPT", s: "Чаты и проекты chatgpt.com — во вкладке Codex" },
+  ],
+  sites: {},
+  async load() { try { this.sites = (await VG.api("/api/chats/sync")).sites || {}; } catch {} this.render(); },
+  when(t) { if (!t) return ""; const d = new Date(t * 1000); return d.toLocaleString("ru", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); },
+  render() {
+    $("set-chats").innerHTML = this.ROWS.map(r => {
+      const x = (r.site && this.sites[r.site]) || {};
+      let st = "";
+      if (r.site) {
+        if (x.busy) st = `<small class="sstate">${VG.esc(x.note || "Читаю…")}</small>`;
+        else if (x.error) st = `<small class="sstate bad">${VG.esc(x.error)}</small>`;
+        else if (x.on && x.last) st = `<small class="sstate ok">С сайта: ${this.when(x.last)} · ${VG.esc(x.note || "")}</small>`;
+        else if (x.on) st = `<small class="sstate">${VG.esc(x.note || "Подключено")}</small>`;
+      }
+      const site = !r.site ? "" : x.on
+        ? `<button class="btn" data-pull${x.busy ? " disabled" : ""}>Обновить</button><button class="btn ghost" data-login title="Окно сайта: войти заново">Войти</button><button class="btn ghost" data-off>Выкл.</button>`
+        : `<button class="btn primary" data-login${x.busy ? " disabled" : ""} title="Окно сайта: войди сам, VG будет читать чаты">С сайта</button>`;
+      return `<div class="srow" data-e="${r.e}"${r.site ? ` data-site="${r.site}"` : ""}><div class="stx"><b>${r.t}</b><small>${r.s}</small>${st}</div>
+        <div class="sbtns">${site}<button class="btn" data-imp>Импорт</button><button class="btn" data-exp>Экспорт</button></div></div>`;
+    }).join("");
+    clearTimeout(this.tm);
+    if (Object.values(this.sites).some(x => x.busy) && !$("settings").classList.contains("hidden")) this.tm = setTimeout(() => this.load(), 2000);
+  },
+  async imp(e) {
+    const p = await window.pywebview?.api?.pick_chats_file?.();
+    if (!p) return;
+    VG.toast("Импортирую…");
+    const r = await VG.api("/api/chats/import", { path: p, engine: e }).catch(err => ({ ok: false, error: err.message }));
+    if (!r.ok) return VG.toast(r.error || "Не получилось");
+    VG.toast(`${r.source}: новых ${r.added}, обновлено ${r.updated}` + (r.kept ? `, не тронуты (продолжены в VG) ${r.kept}` : ""));
+    VG.modes.cc?.reload?.();
+  },
+  async exp(e) {
+    const r = await window.pywebview?.api?.export_chats?.(e);
+    if (!r || r.cancelled) return;
+    VG.toast(r.ok ? `Сохранено чатов: ${r.chats}` : (r.error || "Не получилось"));
+  },
+  async site(s, a) {
+    const r = await VG.api(`/api/chats/site/${s}/${a}`, {}).catch(() => null);
+    if (r && r.sites) this.sites = r.sites;
+    if (a === "login") VG.toast("Открыл окно сайта. Войди и закрой окно — VG прочитает чаты");
+    this.render();
+    clearTimeout(this.tm); this.tm = setTimeout(() => this.load(), 2000);
+  },
+};
+$("set-chats").addEventListener("click", e => {
+  const row = e.target.closest(".srow"); if (!row) return;
+  const b = e.target.closest("button"); if (!b || b.disabled) return;
+  if (b.hasAttribute("data-imp")) return VG.chats.imp(row.dataset.e);
+  if (b.hasAttribute("data-exp")) return VG.chats.exp(row.dataset.e);
+  if (b.hasAttribute("data-login")) return VG.chats.site(row.dataset.site, "login");
+  if (b.hasAttribute("data-pull")) return VG.chats.site(row.dataset.site, "pull");
+  if (b.hasAttribute("data-off")) return VG.chats.site(row.dataset.site, "off");
+});
+
 /* ---------- Settings sections as tabs (Dima, 2026-12-06): Основное · Персонализация · Доступы · Режимы · Монтаж (only
    while VE is on). A spring-ish pill slides under the chosen tab; the page swaps with a short blur-fade. ---------- */
 VG.stab = {
@@ -1002,6 +1064,7 @@ VG.openSettings = async function () {
   VG.update.load();
   VG.devs.load();
   VG.hub.load();
+  VG.chats.load();
   VG.perms.hint = {};
   VG.perms.load();
   try {

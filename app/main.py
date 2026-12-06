@@ -151,6 +151,31 @@ class Api:
                                       file_types=("Обновление VG (*.vgupdate)", "Все файлы (*.*)"))
         return str(r[0]) if r else None
 
+    # --- chats from ChatGPT / Grok / Claude (app/chats_io.py): a file to import, a zip to export
+    def pick_chats_file(self):
+        if WINDOW is None:
+            return None
+        r = WINDOW.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=False, directory=str(Path.home() / "Downloads"),
+                                      file_types=("Выгрузка чатов (*.zip;*.json)", "Все файлы (*.*)"))
+        return str(r[0]) if r else None
+
+    def export_chats(self, engine):
+        if WINDOW is None:
+            return {"ok": False, "error": "Окно ещё не готово"}
+        from app import chats_io
+        name = {"claude": "Claude Code", "grok": "Grok", "codex": "ChatGPT"}.get(engine, str(engine))
+        r = WINDOW.create_file_dialog(webview.FileDialog.SAVE, save_filename=f"VG чаты {name} {time.strftime('%Y-%m-%d')}.zip",
+                                      directory=str(Path.home() / "Desktop"))
+        if not r:
+            return {"ok": False, "cancelled": True}
+        dest = Path(r if isinstance(r, str) else r[0])
+        if dest.suffix.lower() != ".zip":
+            dest = dest.with_suffix(".zip")
+        try:
+            return {"ok": True, **chats_io.export_zip(str(engine), dest)}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": str(e)}
+
     # --- GM
     def pick_file(self):
         if WINDOW is None:
@@ -217,6 +242,9 @@ def bind(window):
 
 def main() -> None:
     global WINDOW
+    if "--vg-web" in sys.argv:          # the browser window that reads grok.com / chatgpt.com chats (app/chats_io.py)
+        from app import web_reader
+        sys.exit(web_reader.main(sys.argv[sys.argv.index("--vg-web") + 1:]))
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
     port = _free_port()
     application = create_app()
