@@ -1,0 +1,37 @@
+{
+ "sequence": {
+  "fps": 30.0,
+  "timebase": 30,
+  "ntsc": false,
+  "width": 320,
+  "height": 180,
+  "duration": 440.03512429393857,
+  "video_tracks": 1,
+  "audio_tracks": 3
+ },
+ "warnings": [],
+ "files": [
+  {
+   "file": "B0001.mp4",
+   "kind": "video",
+   "device": ".|b|video|320x180@30.0",
+   "start_sec": 50.00131,
+   "drift_ppm": 0.0,
+   "duration": 300.0,
+   "score": 0.0,
+   "matched_to": "",
+   "method": "anchor"
+  },
+  {
+   "file": "ZOOM0001.wav",
+   "kind": "audio",
+   "device": ".|zoom|audio|a1",
+   "start_sec": 0.0,
+   "drift_ppm": 79.83,
+   "duration": 440.0,
+   "score": 0.959,
+   "matched_to": "B0001.mp4",
+   "method": "audio (7 окон)"
+  }
+ ]
+}

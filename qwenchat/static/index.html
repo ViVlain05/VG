@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Qwen Chat</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <div class="side-top">
+      <button id="new" class="btn-new" title="Новый чат (⌘N)"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>Новый чат</span></button>
+    </div>
+    <div id="list" class="list"></div>
+    <div class="side-foot"><span class="dot" id="sdot"></span><span id="sstat">Qwen3.6-27B</span></div>
+  </aside>
+  <main id="main">
+    <header>
+      <button id="toggle" class="ico" title="Список чатов"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+      <div id="title" class="title">Новый чат</div>
+      <div id="pill" class="pill"><span class="dot"></span><span id="ptext">…</span></div>
+    </header>
+    <div id="msgs" class="msgs">
+      <div id="empty" class="empty">
+        <div class="logo">Q</div>
+        <h1>Чем помочь?</h1>
+        <p>Qwen3.6-27B работает у тебя на Mac — без интернета и без облака.</p>
+      </div>
+    </div>
+    <div id="banner" class="banner" hidden></div>
+    <footer>
+      <div id="drop" class="dropzone" hidden>Отпусти файл, чтобы прикрепить</div>
+      <div id="files" class="files"></div>
+      <div class="box" id="box">
+        <button id="attach" class="ico" title="Прикрепить файл (текст, код, PDF, картинка)"><svg viewBox="0 0 24 24"><path d="M21 12.5l-8.6 8.6a5.5 5.5 0 01-7.8-7.8l9-9a3.7 3.7 0 015.2 5.2l-9 9a1.8 1.8 0 01-2.6-2.6l8.3-8.3"/></svg></button>
+        <textarea id="in" rows="1" placeholder="Напиши сообщение…" spellcheck="false"></textarea>
+        <button id="mic" class="ico" title="Надиктовать голосом"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg></button>
+        <button id="send" class="send" title="Отправить (Enter)"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+      </div>
+      <div class="foot-row">
+        <div id="depth" class="seg" title="Сколько модель думает перед ответом">
+          <button data-d="none">Без раздумий</button><button data-d="normal">Обычно</button><button data-d="deep">Глубоко</button>
+        </div>
+        <span class="hint" id="hint">Enter — отправить · Shift+Enter — новая строка</span>
+      </div>
+    </footer>
+  </main>
+</div>
+<div id="modal" class="modal" hidden><div class="card"><h3 id="mtitle"></h3><p id="mtext"></p><div class="btns" id="mbtns"></div></div></div>
+<div id="toast" class="toast" hidden></div>
+<input id="file" type="file" multiple hidden>
+<script src="/static/md.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

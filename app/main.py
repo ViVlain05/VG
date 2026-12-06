@@ -1,0 +1,258 @@
+from __future__ import annotations
+
+import json
+import logging
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+import webview
+from werkzeug.serving import make_server
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from app import gm, vs  # noqa: E402
+from app.common import IS_WIN  # noqa: E402
+from app.server import create_app, shutdown_all  # noqa: E402
+from app.vd import start_updater  # noqa: E402
+
+WINDOW = None
+GM_TYPES = ("Аудио и видео (*.wav;*.mp3;*.m4a;*.aac;*.flac;*.aiff;*.aif;*.caf;*.ogg;*.opus;*.wma;*.mp4;*.mov;"
+            "*.mkv;*.m4v;*.webm;*.avi;*.mpeg;*.mpg;*.mts;*.mxf)", "Все файлы (*.*)")
+
+
+def _free_port() -> int:
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Api:
+    # --- shared
+    def paste(self):
+        try:
+            if IS_WIN:
+                return subprocess.run(["powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw"], capture_output=True,
+                                      text=True, encoding="utf-8", timeout=5,
+                                      creationflags=subprocess.CREATE_NO_WINDOW).stdout.rstrip("\r\n")
+            return subprocess.run(["pbpaste"], capture_output=True, text=True, timeout=3).stdout
+        except Exception:
+            return ""
+
+    def paste_any(self):
+        """Cmd+V in a chat input: {"files": [paths]} for copied Finder files or a copied image (saved as PNG via
+        app/drops.py), else {"text": ...}. Rich text copies (with HTML / RTF) stay text."""
+        if IS_WIN:
+            return {"text": self.paste()}
+        try:
+            from AppKit import NSURL, NSBitmapImageRep, NSPasteboard
+            pb = NSPasteboard.generalPasteboard()
+            types = [str(t) for t in (pb.types() or [])]
+            urls = pb.readObjectsForClasses_options_([NSURL], {"NSPasteboardURLReadingFileURLsOnlyKey": True}) or []
+            paths = [str(u.path()) for u in urls if u.isFileURL()]
+            if paths:
+                return {"files": paths}
+            rich = any(t in types for t in ("public.html", "public.rtf", "Apple HTML pasteboard type"))
+            has_text = "public.utf8-plain-text" in types
+            img = next((t for t in ("public.png", "public.tiff", "public.jpeg") if t in types), None)
+            if img and not (rich and has_text):
+                data = pb.dataForType_(img)
+                if data is not None and img == "public.tiff":
+                    rep = NSBitmapImageRep.imageRepWithData_(data)
+                    data = rep.representationUsingType_properties_(4, {}) if rep else None   # 4 = PNG
+                if data is not None:
+                    from . import drops
+                    p = drops.save_bytes(bytes(data), "clipboard")
+                    return {"files": [str(p)]}
+        except Exception as exc:  # noqa: BLE001
+            print("paste_any error", exc, flush=True)
+        return {"text": self.paste()}
+
+    def copy(self, text):
+        try:
+            if IS_WIN:
+                subprocess.run(["clip"], input=("﻿" + str(text or "")).encode("utf-16-le"), timeout=5,
+                               creationflags=subprocess.CREATE_NO_WINDOW)
+                return True
+            subprocess.run(["pbcopy"], input=str(text or ""), text=True, timeout=3)
+            return True
+        except Exception:
+            return False
+
+    def open_url(self, url):
+        """Links in chat replies open in the default browser (http/https/mailto only)."""
+        u = str(url or "")
+        if not (u.startswith("https://") or u.startswith("http://") or u.startswith("mailto:")):
+            return False
+        try:
+            from app.common import open_path
+            open_path(u)
+            return True
+        except Exception:
+            return False
+
+    # --- VD
+    def pick_cookies(self):
+        if WINDOW is None:
+            return None
+        r = WINDOW.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=False,
+                                      directory=str(Path.home() / "Downloads"),
+                                      file_types=("cookies.txt (*.txt)", "Все файлы (*.*)"))
+        return str(r[0]) if r else None
+
+    # --- VS
+    def pick_files(self):
+        if WINDOW is None:
+            return []
+        exts = ";".join(f"*{e}" for e in sorted(vs.MEDIA_EXT))
+        r = WINDOW.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True,
+                                      directory=str(Path.home() / "Downloads"),
+                                      file_types=(f"Аудио и видео ({exts})", "Все файлы (*.*)"))
+        return [str(x) for x in (r or [])]
+
+    # --- VE
+    def pick_folder(self, start=None):
+        if WINDOW is None:
+            return None
+        d = start if start and Path(start).is_dir() else ("/Volumes" if Path("/Volumes").is_dir() else str(Path.home()))
+        r = WINDOW.create_file_dialog(webview.FileDialog.FOLDER, directory=d)
+        if not r:
+            return None
+        return str(r if isinstance(r, str) else r[0])
+
+    # --- CC: attach any files; start in the chat's folder
+    def pick_any(self, start=None):
+        if WINDOW is None:
+            return []
+        d = start if start and Path(start).is_dir() else str(Path.home())
+        r = WINDOW.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True, directory=d)
+        return [str(x) for x in (r or [])]
+
+    # --- CC: a skill to install (.zip or SKILL.md; a folder goes through pick_folder)
+    def pick_skill_file(self):
+        if WINDOW is None:
+            return None
+        r = WINDOW.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=False, directory=str(Path.home() / "Downloads"),
+                                      file_types=("Скилл (*.zip;*.md)", "Все файлы (*.*)"))
+        return str(r[0]) if r else None
+
+    # --- updates: a .vgupdate file from Dima
+    def pick_update_file(self):
+        if WINDOW is None:
+            return None
+        r = WINDOW.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=False, directory=str(Path.home() / "Downloads"),
+                                      file_types=("Обновление VG (*.vgupdate)", "Все файлы (*.*)"))
+        return str(r[0]) if r else None
+
+    # --- GM
+    def pick_file(self):
+        if WINDOW is None:
+            return None
+        r = WINDOW.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=False, file_types=GM_TYPES)
+        return str(r[0]) if r else None
+
+    def save_file(self, job_id, fmt):
+        if WINDOW is None:
+            return {"ok": False, "error": "Окно ещё не готово"}
+        fmt = (fmt or "txt").lower()
+        src = gm.transcript_file(str(job_id), fmt)
+        if not src:
+            return {"ok": False, "error": "Файл ещё не готов"}
+        stem = Path((gm.stored_job(str(job_id)) or {}).get("file_name") or "transcript").stem
+        r = WINDOW.create_file_dialog(webview.FileDialog.SAVE, save_filename=f"{stem}.{fmt}",
+                                      directory=str(Path.home() / "Desktop"))
+        if not r:
+            return {"ok": False, "cancelled": True}
+        dest = Path(r if isinstance(r, str) else r[0])
+        if dest.suffix.lower() != f".{fmt}":
+            dest = dest.with_suffix(f".{fmt}")
+        shutil.copyfile(src, dest)
+        return {"ok": True, "path": str(dest)}
+
+
+def on_drop(e):
+    try:
+        files = (e.get("dataTransfer") or {}).get("files") or []
+        paths = [f.get("pywebviewFullPath") for f in files if f.get("pywebviewFullPath")]
+        if paths and WINDOW is not None:
+            WINDOW.evaluate_js(f"window.onNativeDrop && window.onNativeDrop({json.dumps(paths, ensure_ascii=False)})")
+    except Exception as exc:  # pragma: no cover
+        print("drop error", exc, flush=True)
+
+
+def _dock_icon():
+    """Dima's logo in the Dock and Cmd-Tab while VG runs (bundle/icon_1024.png). VG.app's own icon in Finder changes only
+    when the bundle is rebuilt — the installed VG.app is never re-signed or touched from here."""
+    try:
+        from AppKit import NSApplication, NSImage
+        from PyObjCTools import AppHelper
+        icon = Path(__file__).resolve().parent.parent / "bundle" / "icon_1024.png"
+        if not icon.is_file():
+            return
+
+        def apply():
+            img = NSImage.alloc().initWithContentsOfFile_(str(icon))
+            if img is not None:
+                NSApplication.sharedApplication().setApplicationIconImage_(img)
+        AppHelper.callAfter(apply)
+    except Exception as exc:  # pragma: no cover
+        print("dock icon:", exc, flush=True)
+
+
+def bind(window):
+    _dock_icon()
+    try:
+        from webview.dom import DOMEventHandler
+        window.dom.document.events.drop += DOMEventHandler(on_drop, True, True)
+    except Exception as exc:
+        print("dom drop bind failed", exc, flush=True)
+
+
+def main() -> None:
+    global WINDOW
+    logging.getLogger("werkzeug").setLevel(logging.ERROR)
+    port = _free_port()
+    application = create_app()
+    from app.common import SUP
+    (SUP / "port").write_text(str(port), encoding="utf-8")
+    if (SUP / ".debug").exists():  # test hook, only while the flag file exists
+        from flask import jsonify, request
+
+        @application.post("/api/debug/js")
+        def _debug_js():
+            return jsonify(result=WINDOW.evaluate_js((request.get_json(silent=True) or {}).get("js", "")))
+    server = make_server("127.0.0.1", port, application, threaded=True)
+    threading.Thread(target=server.serve_forever, name="vg-http", daemon=True).start()
+    start_updater()
+    from app import update
+    update.start_auto()               # VG's own updates (GitHub feed), quiet check at start and every 6 h
+    try:
+        from app import img_api, setup
+        if setup.owner() and sys.platform == "darwin":
+            img_api.start()           # HIV-13: IMG API for the owner's Windows VM, Parallels network only
+    except Exception as e:  # noqa: BLE001
+        logging.getLogger("vg").warning("img_api: %s", e)
+    deadline = time.time() + 15
+    while time.time() < deadline:
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=1)
+            break
+        except Exception:
+            time.sleep(0.1)
+    WINDOW = webview.create_window("VG", f"http://127.0.0.1:{port}/", width=960, height=700,
+                                   min_size=(780, 580), background_color="#0a0a0a", text_select=True,
+                                   js_api=Api())
+    webview.start(bind, WINDOW)
+    shutdown_all()
+    server.shutdown()
+
+
+if __name__ == "__main__":
+    main()

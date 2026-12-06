@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VG</title>
+<link rel="stylesheet" href="/static/vg.css">
+</head>
+<body>
+  <header class="topbar">
+    <button class="hamburger" id="menuBtn" title="История"><span></span><span></span><span></span></button>
+    <button class="gear" id="gearBtn" title="Настройки (⌘,)" aria-label="Настройки">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 8.9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.54 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 8.9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 8.96 4.54 1.7 1.7 0 0 0 10 2.98V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
+    </button>
+    <button class="jobsbtn" id="jobsBtn" title="Очередь задач" aria-label="Очередь задач">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="17" height="4.2" rx="1.4"/><rect x="3.5" y="9.9" width="17" height="4.2" rx="1.4"/><path d="M3.5 17.3h9"/><path d="M16.5 15.8v4.4M14.3 18h4.4"/></svg>
+      <i class="jb-badge hidden" id="jobsBadge"></i>
+    </button>
+    <button class="ccsk" id="ccSkillsBtn" title="Скиллы, персонализация и память Claude Code" aria-label="Скиллы">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 3.5l1.6 4.4 4.4 1.6-4.4 1.6-1.6 4.4-1.6-4.4-4.4-1.6 4.4-1.6z"/><path d="M17.5 13.5l.85 2.15 2.15.85-2.15.85-.85 2.15-.85-2.15-2.15-.85 2.15-.85z"/><path d="M5.5 16.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z"/></svg>
+    </button>
+    <nav class="modes" id="modes">
+      <span class="pill" id="pill"></span>
+      <button class="m cc on" data-tab="ai" data-mode="cc" id="aiTab" title="ИИ: CC — Claude Code · LAI — локальная модель (⌘5) · наведи — все"><b id="aiLabel">LAI</b><i class="dot"></i></button>
+      <button class="m" data-tab="tools" data-mode="vd" id="toolsTab" title="Инструменты: VD · VE · VC · GM · VS (⌘1–4, ⌘6) · наведи — все"><b id="toolsLabel">VD</b><i class="dot"></i></button>
+      <div class="submenu" id="aisub" role="menu"></div>
+      <div class="submenu" id="toolsub" role="menu"></div>
+    </nav>
+  </header>
+
+  <div class="scrim" id="scrim"></div>
+  <aside id="drawer">
+    <div class="dhead"><h2>История</h2><button id="clearHist">очистить</button></div>
+    <div class="history" id="history"></div>
+    <div class="drawer-foot" data-for="vd">
+      <button id="vd-openFolder"><span>Папка загрузок</span><small>~/Downloads/VidLoad</small></button>
+      <button id="vd-safariBtn" title="YouTube берёт вход из Safari"><span>Доступ к Safari</span><small id="vd-safariState">…</small></button>
+      <button id="vd-cookiesBtn"><span>Cookies для Instagram</span><small id="vd-cookiesState">—</small></button>
+      <button id="vd-updateBtn"><span>Обновить yt-dlp</span><small id="vd-ytv">…</small></button>
+    </div>
+    <div class="drawer-foot hidden" data-for="vs">
+      <button id="vs-openFolder"><span>Папка с результатами</span><small>~/Downloads/VoiceSwap</small></button>
+      <label class="tg" style="justify-content:space-between"><span>Сохранять рядом с исходником</span><span><input type="checkbox" id="vs-optBeside"><i></i></span></label>
+      <label class="tg" style="justify-content:space-between"><span>Отдельно файл с голосом (.wav)</span><span><input type="checkbox" id="vs-optVoice"><i></i></span></label>
+    </div>
+    <div class="drawer-foot hidden" data-for="ve">
+      <button id="ve-openBase"><span>Папка исходников</span><small id="ve-baseState">…</small></button>
+      <button id="ve-openSettings"><span>Настройки VE</span><small id="ve-setState">…</small></button>
+    </div>
+    <div class="drawer-foot hidden" data-for="gm">
+      <button id="gm-pickBtn"><span>Расшифровать файл…</span><small>txt + srt</small></button>
+    </div>
+  </aside>
+
+  <div class="stage" id="stage">
+    <!-- ================= VS ================= -->
+    <section class="view" id="view-vs">
+      <div class="wrap">
+        <div class="logo">VoiceSwap<span>.</span></div>
+        <div class="seg" id="vs-dirSeg">
+          <button data-d="auto">Авто</button>
+          <button data-d="ru-en">RU → EN</button>
+          <button data-d="en-ru">EN → RU</button>
+        </div>
+        <div class="dropzone" id="vs-drop">
+          <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></div>
+          <b>Перетащи аудио или видео</b>
+          <small>или нажми, чтобы выбрать · mp4, mov, mp3, wav, m4a…</small>
+        </div>
+        <div class="opts">
+          <label class="tg"><input type="checkbox" id="vs-optBg"><i></i>Сохранить музыку и фон</label>
+          <label class="tg"><input type="checkbox" id="vs-optMulti"><i></i>Несколько голосов</label>
+          <label class="tg" id="vs-pcRow" title="Отделение голоса, перевод и озвучка идут на компе; туда уходит только звук"><input type="checkbox" id="vs-optPc"><i></i><span id="vs-pcLabel">Рендер на компе</span></label>
+        </div>
+        <div class="warn hidden" id="vs-warn"></div>
+        <div class="jobs" id="vs-jobs"></div>
+      </div>
+    </section>
+
+    <!-- ================= VD ================= -->
+    <section class="view" id="view-vd">
+      <section id="vd-search">
+        <div class="dtop"><div class="logo">VidLoad<span>.</span></div></div>
+        <form class="field ibar" id="vd-form" autocomplete="off">
+          <input id="vd-url" type="text" placeholder="Ссылка (или несколько) и задача: «после 21 секунды», «из всех только аудио»" spellcheck="false">
+          <button class="send enter" id="vd-sendBtn" type="submit" title="Найти (Enter)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 5.5v6a2.5 2.5 0 0 1-2.5 2.5H6"/><path d="M10 10l-4 4 4 4"/></svg>
+          </button>
+          <button class="mic" id="vd-mic" type="button" title="Надиктовать задачу (текст встанет в строку, отправка — Enter)">
+            <svg class="i-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M18.5 11a6.5 6.5 0 0 1-13 0M12 17.5V21"/></svg>
+            <span class="rec-dot"></span><span class="rec-time" id="vd-recTime">0:00</span>
+          </button>
+        </form>
+        <div class="msg" id="vd-msg"></div>
+      </section>
+
+      <div class="trim hidden" id="vd-trim">
+        <div class="tpanel">
+          <div class="thd"><b>Вырезать кусок</b><span class="tnote2" id="vd-tnote"></span><button class="ib" id="vd-tclose" title="Закрыть (Esc)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+          <div class="tunder hidden" id="vd-tunder"><span id="vd-tunderText"></span></div>
+          <div class="tvid"><video id="vd-tvideo" playsinline preload="metadata"></video><div class="tnov hidden" id="vd-tnov">Превью для этого сайта недоступно — задай начало и конец таймкодами, кусок скачается точно</div><div class="tspin hidden" id="vd-tspin"></div></div>
+          <div class="tline" id="vd-tline">
+            <div class="tstrip" id="vd-tstrip"></div>
+            <div class="tdim l" id="vd-tdimL"></div><div class="tdim r" id="vd-tdimR"></div>
+            <div class="tsel" id="vd-tsel"><i class="h l" data-h="l"></i><i class="h r" data-h="r"></i></div>
+            <div class="tph" id="vd-tph"></div>
+            <div class="thov hidden" id="vd-thov"><div class="timg" id="vd-thimg"></div><span id="vd-thtime"></span></div>
+          </div>
+          <div class="tctl">
+            <button class="ib tplay" id="vd-tplay" title="Играть / пауза (пробел)"><svg class="i-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.6v12.8a1 1 0 0 0 1.5.86l10.2-6.4a1 1 0 0 0 0-1.72L9.5 4.74A1 1 0 0 0 8 5.6z"/></svg><svg class="i-pause" viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="5" width="3.6" height="14" rx="1.2"/><rect x="13.9" y="5" width="3.6" height="14" rx="1.2"/></svg></button>
+            <span class="tcur" id="vd-tcur">0:00.0</span>
+            <span class="tsp"></span>
+            <label class="ttc"><span>Начало</span><input id="vd-tin" spellcheck="false"><button class="tset" id="vd-tsetIn" title="Начало = текущий кадр (I)">[ сюда</button></label>
+            <label class="ttc"><span>Конец</span><input id="vd-tout" spellcheck="false"><button class="tset" id="vd-tsetOut" title="Конец = текущий кадр (O)">сюда ]</button></label>
+          </div>
+          <div class="tfoot">
+            <span class="tlen" id="vd-tlen"></span>
+            <label class="tacc" title="Перекодировать края, чтобы кусок начинался ровно с выбранного кадра. Без галочки — быстрее, но по ближайшему ключевому кадру"><input type="checkbox" id="vd-tacc" checked><span>Точно по кадрам</span></label>
+            <span class="tsp"></span>
+            <button class="btn ghost" id="vd-treset">Весь ролик</button>
+            <button class="btn primary" id="vd-tok">Готово — выбрать качество</button>
+          </div>
+        </div>
+      </div>
+
+      <section id="vd-video" class="hidden">
+        <button class="newlink" id="vd-newLink">Новая ссылка ✕</button>
+        <div class="row">
+          <div class="thumbwrap"><img class="thumb" id="vd-thumb" alt=""></div>
+          <div class="qcol"><div class="inner">
+            <div class="qtitle" id="vd-qtitle"></div>
+            <div class="qsub" id="vd-qsub"></div>
+            <div class="qtrim">
+              <button class="trimbtn" id="vd-trimBtn" title="Скачать только кусок видео"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.6 7.6L20 18M8.6 16.4L20 6"/></svg><span>Вырезать кусок</span></button>
+              <span class="segchip hidden" id="vd-seg"><b id="vd-segText"></b><button id="vd-segEdit" class="hidden" title="Изменить">изменить</button><button id="vd-segClear" title="Скачать целиком">✕</button></span>
+            </div>
+            <div class="qhint hidden" id="vd-qhint"><span id="vd-qhintText"></span><button id="vd-qhintOk" title="Да, так">✓ да</button></div>
+            <div class="qlist" id="vd-qlist"></div>
+          </div></div>
+        </div>
+        <div class="below">
+          <div class="btitle" id="vd-btitle"></div>
+          <div class="bq" id="vd-bq"></div>
+          <div class="plate">
+            <div class="bar" id="vd-bar"><i id="vd-barFill"></i></div>
+            <div class="pinfo"><span class="pct" id="vd-pct">0%</span><span class="pmeta" id="vd-pmeta">Подготовка…</span></div>
+            <div class="perr hidden" id="vd-perr"></div>
+            <div class="done-actions hidden" id="vd-doneActions">
+              <button class="btn primary" id="vd-revealBtn">Показать в Finder</button>
+              <button class="btn" id="vd-againBtn">Новая ссылка</button>
+            </div>
+            <div class="done-actions hidden" id="vd-errActions">
+              <button class="btn" id="vd-retryBtn">Выбрать другое качество</button>
+              <button class="btn" id="vd-errNew">Новая ссылка</button>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section id="vd-batch" class="hidden">
+        <button class="newlink" id="vd-bNew">Новая ссылка ✕</button>
+        <div class="bhead"><b id="vd-bTitle"></b><span id="vd-bTotal"></span><button class="hidden" id="vd-bRetryAll">повторить ошибки</button></div>
+        <div class="bar" id="vd-bBar"><i id="vd-bFill"></i></div>
+        <div class="blist" id="vd-blist"></div>
+        <div class="done-actions hidden" id="vd-bDone"><button class="btn primary" id="vd-bReveal">Папка загрузок</button><button class="btn" id="vd-bAgain">Новые ссылки</button></div>
+      </section>
+    </section>
+
+    <!-- ================= VE ================= -->
+    <section class="view" id="view-ve">
+      <div class="ve-wrap" id="ve-wrap">
+        <div class="ve-head" id="ve-head">
+          <div class="dtop"><div class="logo">VideoEdit<span>.</span></div></div>
+          <form class="field ibar" id="ve-form" autocomplete="off">
+            <textarea id="ve-text" rows="1" spellcheck="false" placeholder="Ссылка, файл, папка, задача"></textarea>
+            <button class="send enter" id="ve-send" type="submit" title="Запустить (Enter)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 5.5v6a2.5 2.5 0 0 1-2.5 2.5H6"/><path d="M10 10l-4 4 4 4"/></svg>
+            </button>
+            <button class="att" id="ve-plus" type="button" title="Добавить файлы или папку с исходниками"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+            <button class="mic" id="ve-mic" type="button" title="Наговорить голосом">
+              <svg class="i-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M18.5 11a6.5 6.5 0 0 1-13 0M12 17.5V21"/></svg>
+              <span class="rec-dot"></span><span class="rec-time" id="ve-recTime">0:00</span>
+            </button>
+          </form>
+          <div class="tchips hidden" id="ve-chips"></div>
+          <div class="msg" id="ve-msg"></div>
+          <div class="hint" id="ve-hint"></div>
+        </div>
+        <div class="ve-cards" id="ve-cards"></div>
+      </div>
+    </section>
+
+    <!-- ================= VC ================= -->
+    <section class="view" id="view-vc">
+      <div class="vc-wrap">
+        <div class="logo">VoiceClean<span>.</span></div>
+        <div class="vc-need hidden" id="vc-need">
+          <div><b>Модели VC не установлены</b><span>DeepFilterNet3 и Inworld Voice Isolator нужны, чтобы чистить голос. Около 850 МБ, всё остаётся на этом Mac.</span></div>
+          <button class="btn primary" id="vc-needDl">Загрузить модели</button>
+        </div>
+        <div class="vc-top">
+          <div class="seg" id="vc-preset"><button data-p="natural" title="Чистый голос как есть: без окраски и без «радио»">Натуральный</button><button data-p="podcast" title="Голос «как на радио»: тепло, чёткость, плотность — VC подбирает ручки сам">Подкаст</button><button data-p="custom" title="Свои ручки для всех файлов">Пользовательский</button></div>
+          <button class="vc-tune" id="vc-panelBtn" title="Показать ручки"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>Ручки</button>
+        </div>
+        <div class="vc-eng" id="vc-eng">
+          <span class="lbl">Модель очистки</span>
+          <div class="seg" id="vc-engine"><button data-e="dfn3" title="Лёгкая нейросеть: очень быстро, мягко чистит шум">DeepFilterNet3 (быстрая)</button><button data-e="inworld" title="Inworld Voice Isolator v1 (64M, 48 кГц): качественнее, но заметно медленнее">Inworld Voice Isolator (качество)</button></div>
+          <label class="tg" title="Обычно на уже чистой записи нейросеть не включается — так голос звучит естественнее. Включи, чтобы прогнать модель в любом случае (например, сравнить две модели)"><input type="checkbox" id="vc-optForce"><i></i>Не пропускать чистые записи</label>
+        </div>
+        <div class="vc-engnote" id="vc-engNote"></div>
+        <div class="vc-panel" id="vc-panel">
+          <div class="vc-pin">
+            <div class="vc-sliders" id="vc-sliders"></div>
+            <div class="vc-pfoot">
+              <span class="note" id="vc-panelNote"></span>
+              <label class="lufs">Громкость <select id="vc-lufs"></select></label>
+              <button class="btn ghost" id="vc-fromAuto" title="Выставить ручки так, как решил анализ выбранного файла">Взять из анализа</button>
+            </div>
+          </div>
+        </div>
+        <div class="dropzone" id="vc-drop">
+          <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></div>
+          <b>Перетащи аудио или видео — один файл или пачку</b>
+          <small>или нажми, чтобы выбрать · wav, mp3, m4a, flac, mp4, mov… · у видео чистится звуковая дорожка</small>
+        </div>
+        <div class="vc-run">
+          <button class="vc-play" id="vc-run" title="Запустить"></button>
+          <div class="vc-ov">
+            <div class="l"><span id="vc-ovText">Перетащи файлы и нажми ▶</span><b id="vc-ovPct"></b></div>
+            <div class="bar"><i id="vc-ovBar"></i></div>
+            <div class="s" id="vc-ovSub"></div>
+          </div>
+        </div>
+        <div class="vc-opts">
+          <span class="out">Куда: <button id="vc-outBtn" title="Выбрать папку"><span id="vc-outTxt">рядом с исходником</span></button><button class="x" id="vc-outReset" title="Снова рядом с исходником">↺</button></span>
+          <label class="tg"><input type="checkbox" id="vc-optVideo"><i></i>Видео с новым звуком</label>
+        </div>
+        <div class="vc-inst hidden" id="vc-inst">VC ещё не установлен на этом Mac (~/VG/.venv-vc).</div>
+        <div class="vc-list" id="vc-list"></div>
+        <div class="vc-empty" id="vc-empty">Очередь пустая. Подкаст на 1,5 часа чистится за несколько минут.</div>
+        <button class="vc-clear hidden" id="vc-clear">Убрать готовые из списка</button>
+      </div>
+      <div class="vc-player hidden" id="vc-player">
+        <button class="vc-pp" id="vc-pPlay" title="Пробел — играть / пауза"><svg class="pl" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg><svg class="pa" viewBox="0 0 24 24"><rect x="6.5" y="5.5" width="4" height="13" rx="1.2" fill="currentColor"/><rect x="13.5" y="5.5" width="4" height="13" rx="1.2" fill="currentColor"/></svg></button>
+        <div class="vc-pmid">
+          <div class="vc-ptop"><b id="vc-pName"></b><span id="vc-pTime"></span></div>
+          <canvas id="vc-pWave"></canvas>
+          <div class="vc-pst" id="vc-pStatus"></div>
+        </div>
+        <div class="seg ab" id="vc-ab" title="B — переключить"><button data-m="A">Оригинал</button><button data-m="B">VC</button></div>
+        <button class="close" id="vc-pClose" title="Закрыть">×</button>
+      </div>
+      <div class="vc-ask hidden" id="vc-ask"><div class="box"><p id="vc-askTxt"></p>
+        <div class="b"><button class="btn primary" id="vc-askWait">Подождать</button><button class="btn" id="vc-askGo">Всё равно</button><button class="btn ghost" id="vc-askNo">Отмена</button></div></div></div>
+    </section>
+
+    <!-- ================= CC ================= -->
+    <section class="view active" id="view-cc">
+      <div class="cc-panel" id="cc-panel" aria-label="Проекты и чаты">
+        <div class="cc-pin">
+          <button class="cc-new" id="cc-new"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5.5v13M5.5 12h13"/></svg><span>Новый чат</span></button>
+          <div class="cc-sec cc-secArch hidden" id="cc-secArch">
+            <button class="cc-ib cc-back" id="cc-archBack" title="Назад к проектам"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 6l-6 6 6 6"/></svg></button>
+            <span>Архив</span>
+          </div>
+          <div class="cc-sec fold" id="cc-secMain"><button class="cc-fold" id="cc-projFold" title="Свернуть / развернуть проекты"><svg class="tw" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg><span>Проекты</span></button>
+            <button class="cc-ib" id="cc-archBtn" title="Архив"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="17" height="5" rx="1.5"/><path d="M5.5 9v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V9M10 13h4"/></svg></button>
+            <button class="cc-ib" id="cc-addFolder" title="Подключить папку как проект"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg></button>
+            <button class="cc-ib" id="cc-addProj" title="Новый проект (папка)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5.5v13M5.5 12h13"/></svg></button>
+          </div>
+          <div class="cc-tree" id="cc-tree"></div>
+          <div class="cc-lim hidden" id="cc-lim"><div class="row hidden" data-k="storage"><span class="lb">Сервер</span><span class="ln"><i></i></span><span class="tip"></span></div><div class="row hidden" data-k="five_hour"><span class="lb">Сессия 5 ч</span><span class="ln"><i></i></span><span class="tip"></span></div><div class="row hidden" data-k="seven_day"><span class="lb">Неделя</span><span class="ln"><i></i></span><span class="tip"></span></div></div>
+        </div>
+      </div>
+      <div class="cc-main" id="cc-main">
+        <div class="cc-conv" id="cc-conv"></div>
+        <div class="cc-dock" id="cc-dock">
+          <div class="dtop"><div class="logo" id="cc-logo"><b id="cc-logoName">Claude Code</b><span>.</span></div>
+          <div class="cc-task hidden" id="cc-task"></div>
+          <div class="cc-chips" id="cc-chips"></div></div>
+          <form class="field ibar" id="cc-form" autocomplete="off">
+            <textarea id="cc-text" rows="1" spellcheck="false" placeholder="Что сделать?"></textarea>
+            <button class="send enter" id="cc-send" type="submit" title="Отправить (Enter)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 5.5v6a2.5 2.5 0 0 1-2.5 2.5H6"/><path d="M10 10l-4 4 4 4"/></svg></button>
+            <button class="att" id="cc-plus" type="button" title="Добавить файлы"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+            <button class="mic" id="cc-mic" type="button" title="Наговорить голосом"><svg class="i-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M18.5 11a6.5 6.5 0 0 1-13 0M12 17.5V21"/></svg><span class="rec-dot"></span><span class="rec-time" id="cc-recTime">0:00</span></button>
+          </form>
+          <div class="cc-opts" id="cc-opts">
+            <button class="cc-opt" id="cc-folder" title="Где работает сессия"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg><span id="cc-folderName">Монтаж</span><i class="chev"></i></button>
+            <button class="cc-opt" id="cc-dev" title="Где работает Claude Code"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="11" rx="2"/><path d="M9 19.5h6M12 16v3.5"/></svg><span id="cc-devName">Авто</span><i class="chev"></i></button>
+            <span class="cc-optgap" id="cc-optgap"></span>
+            <button class="cc-opt" id="cc-model" title="Модель"><span id="cc-modelName">Sonnet 5.5</span><i class="chev"></i></button>
+            <button class="cc-opt" id="cc-effort" title="Effort"><span id="cc-effortName">high</span><span class="cc-ul hidden" id="cc-effortUltra">Ultra</span><i class="chev"></i></button>
+          </div>
+        </div>
+      </div>
+      <div class="cc-menu hidden" id="cc-menu"></div>
+    </section>
+
+    <!-- ================= IMG (FLUX 3 Image Klein) ================= -->
+    <section class="view" id="view-img">
+      <div class="cc-panel" id="img-panel" aria-label="Генерации">
+        <div class="cc-pin">
+          <button class="cc-new" id="img-new"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5.5v13M5.5 12h13"/></svg><span>Новая генерация</span></button>
+          <div class="cc-sec"><span>Генерации</span></div>
+          <div class="cc-tree img-list" id="img-list"></div>
+          <div class="img-side" id="img-side"></div>
+        </div>
+      </div>
+      <div class="cc-main" id="img-main">
+        <div class="cc-conv img-feed" id="img-feed"></div>
+        <div class="cc-dock" id="img-dock">
+          <div class="dtop"><div class="logo" id="img-logo"><b>IMG</b><span>.</span></div>
+          <div class="img-note hidden" id="img-note"></div>
+          <div class="cc-chips img-refs" id="img-refs"></div></div>
+          <form class="field ibar" id="img-form" autocomplete="off">
+            <textarea id="img-text" rows="1" spellcheck="false" placeholder="Опиши картинку: что в кадре, свет, стиль…"></textarea>
+            <button class="send enter" id="img-send" type="submit" title="Сгенерировать (Enter)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 5.5v6a2.5 2.5 0 0 1-2.5 2.5H6"/><path d="M10 10l-4 4 4 4"/></svg></button>
+            <button class="att" id="img-plus" type="button" title="Добавить референсы (картинки) — или перетащи их в окно"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+          </form>
+          <div class="cc-opts img-opts" id="img-opts">
+            <button class="cc-opt" id="img-size" type="button" title="Формат"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="14" rx="2.5"/></svg><span id="img-sizeName">1:1</span><i class="chev"></i></button>
+            <button class="cc-opt" id="img-n" type="button" title="Сколько вариантов"><span id="img-nName">1 картинка</span><i class="chev"></i></button>
+            <button class="cc-opt" id="img-where" type="button" title="Где считать"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="11" rx="2"/><path d="M8.5 19.5h7M12 15.5v4"/></svg><span id="img-whereName">MacBook</span><i class="chev"></i></button>
+            <span class="cc-optgap"></span>
+            <button class="cc-opt hidden" id="img-up" type="button" title="Дописать короткий промпт до подробного описания (prompt upsampler, +10–20 с)"><span>Улучшить промпт</span><span class="sw"><i></i></span></button>
+            <label class="cc-opt img-seed" title="Seed: пусто — случайный; одно число — тот же результат"><span>Seed</span><input id="img-seed" type="text" inputmode="numeric" placeholder="случайный" spellcheck="false"></label>
+          </div>
+        </div>
+      </div>
+      <div class="cc-menu hidden" id="img-menu"></div>
+    </section>
+
+    <!-- ================= GM ================= -->
+    <section class="view" id="view-gm">
+      <div class="panel" id="gm-loading">
+        <div class="loader"></div>
+        <div class="status">Загрузка модели…</div>
+        <div class="meta">GigaAM просыпается, это несколько секунд</div>
+      </div>
+      <div class="panel hidden" id="gm-dropWrap">
+        <div class="logo">GigaAM<span>.</span></div>
+        <div class="dropzone" id="gm-drop">
+          <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M19 11a7 7 0 0 1-14 0M12 18v3"/></svg></div>
+          <b>Перетащи файл для расшифровки</b>
+          <small>или нажми, чтобы выбрать · любое аудио или видео</small>
+        </div>
+      </div>
+      <div class="panel hidden" id="gm-progress">
+        <div class="status" id="gm-pct">0%</div>
+        <div class="bar"><i id="gm-bar"></i></div>
+        <div class="meta" id="gm-times">0:00 · осталось ~—</div>
+        <div class="fname" id="gm-fname"></div>
+      </div>
+      <div class="panel hidden" id="gm-done">
+        <div class="status">Готово</div>
+        <div class="meta" id="gm-doneMeta"></div>
+        <div class="actions">
+          <button class="btn primary" id="gm-previewBtn">Открыть расшифровку</button>
+          <button class="btn" id="gm-quickSrt">Скачать SRT</button>
+          <button class="btn" id="gm-newBtn">Новый файл</button>
+        </div>
+      </div>
+      <div class="panel hidden" id="gm-errorBox">
+        <div class="status error">Не получилось</div>
+        <div class="meta error" id="gm-errorText"></div>
+        <div class="actions"><button class="btn" id="gm-retryBtn">Понятно</button></div>
+      </div>
+    </section>
+  </div>
+
+  <div class="modal hidden" id="gm-preview">
+    <div class="sheet">
+      <header>
+        <h2 id="gm-previewTitle">Расшифровка</h2>
+        <button class="close" id="gm-closePreview" aria-label="Закрыть">×</button>
+      </header>
+      <pre id="gm-previewText"></pre>
+      <div class="actions">
+        <button class="btn" id="gm-copyTxt">Скопировать</button>
+        <button class="btn" id="gm-dlSrt">Скачать SRT</button>
+        <button class="btn primary" id="gm-dlTxt">Скачать TXT</button>
+      </div>
+    </div>
+  </div>
+  <div class="modal hidden" id="jobs">
+    <div class="sheet jobs-sheet">
+      <header>
+        <h2>Очередь задач</h2>
+        <span class="jobs-pc" id="jobs-pc"></span>
+        <button class="jobs-free" id="jobs-free" title="Освободить комп: окно с отсчётом 2 мин, потом закрою игры и программы (если ничего не рендерится и не качается)" aria-label="Освободить комп">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8.5 20h7M12 16v4"/><path d="M9.5 8.5l5 5M14.5 8.5l-5 5"/></svg>
+          <span>Освободить</span>
+        </button>
+        <button class="close" id="jobs-close" aria-label="Закрыть">×</button>
+      </header>
+      <div class="jobs-list" id="jobs-list"></div>
+    </div>
+  </div>
+
+  <div class="modal hidden" id="pairm">
+    <div class="sheet small pair">
+      <header><h2>Подключиться к серверу</h2><button class="close" id="pair-close" aria-label="Закрыть">×</button></header>
+      <div class="pair-steps" id="pair-steps">
+        <div class="pair-step">
+          <p>Введи код, который дал владелец сервера. Claude Code заработает здесь: свои проекты и чаты, файлы — на сервере.</p>
+          <input id="pair-code" placeholder="ABC123@….ts.net" autocomplete="off" spellcheck="false">
+          <button class="btn primary" id="pair-next">Дальше</button>
+        </div>
+        <div class="pair-step">
+          <p>Как назвать это устройство? Так его увидит владелец сервера.</p>
+          <input id="pair-name" placeholder="MacBook Neo" maxlength="40" autocomplete="off">
+          <div class="pair-row"><button class="btn ghost" id="pair-back">Назад</button><button class="btn primary" id="pair-go">Подключить</button></div>
+        </div>
+      </div>
+      <small class="pair-err" id="pair-err"></small>
+    </div>
+  </div>
+
+  <div class="modal hidden" id="settings">
+    <div class="sheet small">
+      <header>
+        <h2>Настройки</h2>
+        <button class="close" id="set-close" aria-label="Закрыть">×</button>
+      </header>
+      <nav class="stabs" id="set-tabs"><i class="stpill" id="set-tabPill"></i>
+        <button data-t="main" class="on">Основное</button><button data-t="look">Персонализация</button>
+        <button data-t="perms">Доступы</button><button data-t="modes">Режимы</button><button data-t="ve" id="set-tabVe">Монтаж</button>
+      </nav>
+      <div class="srows">
+        <section class="sblock" data-tab="main">
+        <div class="shead">Основное</div>
+        <div class="scard">
+        <div class="srow" id="set-upd">
+          <div class="stx"><b>Обновления</b>
+            <small id="set-updVer">…</small><small class="sstate" id="set-updState"></small></div>
+          <div class="sbtns"><button class="btn primary hidden" id="set-updGo">Обновить</button><button class="ibtn" id="set-updFile" title="Обновить из файла (.vgupdate)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg></button><button class="ibtn" id="set-updCheck" title="Проверить обновления по сети"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18.5h10.5a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.6 9.1 4.75 4.75 0 0 0 7 18.5z"/><path d="M12 10.5v5.5M9.5 13.5 12 16l2.5-2.5"/></svg></button></div>
+        </div>
+        <div class="srow sdev hidden" id="set-dev">
+          <div class="stx"><b>Устройства · приоритет</b>
+            <small>«Авто» берёт первое свободное сверху; занято — идёт к следующему</small>
+            <div class="sdl" id="set-devList"></div></div>
+        </div>
+        </div>
+        </section>
+        <section class="sblock" id="set-hubBlock" data-tab="main">
+        <div class="shead">Сервер</div>
+        <div class="scard" id="set-hub"></div>
+        </section>
+        <section class="sblock" data-tab="look">
+        <div class="shead">Порядок и что по умолчанию</div>
+        <div class="scard sorder">
+          <p class="sohint">Перетаскивай. Первый слева открывается по умолчанию, в таком же порядке — меню сверху.</p>
+          <div class="sogroup"><small>ИИ</small><div class="sorow" id="set-orderAi" data-g="ai"></div></div>
+          <div class="sogroup"><small>Инструменты</small><div class="sorow" id="set-orderTools" data-g="tools"></div></div>
+        </div>
+        <div class="shead">Вид</div>
+        <div class="scard">
+        <div class="srow">
+          <div class="stx"><b>Акцентный цвет</b>
+            <small id="set-accentName">CC · LAI · IMG</small></div>
+          <div class="accents" id="set-accents"></div>
+        </div>
+        </div>
+        </section>
+        <section class="sblock" data-tab="perms">
+        <div class="shead">Доступы</div>
+        <div class="scard" id="set-perms"></div>
+        </section>
+        <section class="sblock" data-tab="modes">
+        <div class="shead">Режимы</div>
+        <div class="scard"><div class="mlist" id="set-modes"></div></div>
+        </section>
+        <section class="sblock" id="set-veBlock" data-tab="ve"><div>
+        <div class="shead">Монтаж</div>
+        <div class="scard">
+        <div class="srow">
+          <div class="stx"><b>Папка для исходников</b>
+            <small id="set-basePath">не выбрана</small>
+            <small class="sstate" id="set-baseState"></small></div>
+          <div class="sbtns"><button class="btn" id="set-pick">Выбрать…</button><button class="btn ghost hidden" id="set-clear">Сбросить</button></div>
+        </div>
+        <div class="srow">
+          <div class="stx"><b>Нейронка для нарезки</b><small id="set-cutEngNote">Авто: Claude, если доступен, иначе Codex</small></div>
+          <div class="sbtns"><select class="btn sel" id="set-cutEngine"></select></div>
+        </div>
+        <div class="srow" id="set-vmRow">
+          <div class="stx"><b>Нарезка: Claude в Windows</b>
+            <small id="set-vm">…</small><small id="set-claude">…</small><small class="sstate" id="set-vpn">…</small></div>
+          <div class="sbtns"><button class="btn" id="set-recheck">Проверить</button></div>
+        </div>
+        <div class="srow" id="set-imgapi">
+          <div class="stx"><b>IMG для Windows (VM) <span class="dimtag">API</span></b>
+            <small id="set-imgapi-url">…</small><small class="sstate" id="set-imgapi-tok" style="font-family:ui-monospace,Menlo,monospace;word-break:break-all"></small>
+            <small class="dim" id="set-imgapi-last"></small></div>
+          <div class="sbtns"><button class="btn" id="set-imgapi-show">Показать</button><button class="btn" id="set-imgapi-copy">Копировать</button>
+            <button class="btn" id="set-imgapi-regen">Новый токен</button><button class="btn ghost" id="set-imgapi-on">Выключить</button></div>
+        </div>
+        <div class="srow">
+          <div class="stx"><b>Codex <span class="dimtag">запасной</span></b><small id="set-codex">…</small></div>
+          <div class="sbtns"><button class="btn hidden" id="set-login">Войти</button></div>
+        </div>
+        <div class="srow">
+          <div class="stx"><b>Скилл нарезки</b><small id="set-skill">…</small><small id="set-prompt" class="dim">…</small></div>
+          <div class="sbtns"><select class="btn sel" id="set-cutSkill"></select></div>
+        </div>
+        <div class="srow">
+          <div class="stx"><b>Модель нарезки</b><small>по умолчанию Opus 5.5 (последний) · medium</small></div>
+          <div class="sbtns"><select class="btn sel" id="set-cutModel"><option value="opus">Opus</option><option value="sonnet">Sonnet</option></select>
+            <select class="btn sel" id="set-cutEffort"><option>low</option><option>medium</option><option>high</option><option>extra</option><option>max</option></select></div>
+        </div>
+        </div>
+        </div></section>
+      </div>
+    </div>
+  </div>
+  <div class="modal hidden" id="cc-skills">
+    <div class="sheet cc-sks">
+      <header>
+        <h2 id="cc-skTitle">Скиллы</h2>
+        <div class="cc-sktabs hidden" id="cc-skTabs"><button data-t="skills" class="on">Скиллы</button><button data-t="persona">Персонализация</button><button data-t="memory">Память</button></div>
+        <div class="cc-skh"><span class="cc-skst" id="cc-skState"></span>
+          <button class="btn ghost" id="cc-skRefresh" title="Перечитать из Windows">Обновить</button>
+          <button class="btn" id="cc-skUp">Загрузить скилл</button>
+          <button class="close" id="cc-skClose" aria-label="Закрыть">×</button></div>
+      </header>
+      <div class="cc-skb">
+        <div class="cc-skl" id="cc-skList"></div>
+        <div class="cc-skv"><div class="cc-skvh" id="cc-skHead"></div><pre id="cc-skText"></pre></div>
+      </div>
+      <div class="cc-skp hidden" id="cc-skPersona">
+        <label>О себе<small>Кто ты, чем занимаешься, что Local AI стоит о тебе знать</small></label>
+        <textarea id="cc-psAbout" maxlength="1500" placeholder="Например: Дмитрий, монтажёр. Работаю в Premiere и After Effects, проекты лежат в ~/Projects."></textarea>
+        <label>Как отвечать<small>Тон, длина, язык, формат</small></label>
+        <textarea id="cc-psStyle" maxlength="1500" placeholder="Например: коротко, по-русски, без воды; код — целиком; списки, когда шагов больше трёх."></textarea>
+        <div class="cc-psf"><span id="cc-psNote">Добавляется к каждому разговору Local AI</span><button class="btn" id="cc-psSave">Сохранить</button></div>
+      </div>
+      <div class="cc-skp hidden" id="cc-skMemory">
+        <div class="cc-mmadd"><input id="cc-mmNew" maxlength="300" placeholder="Добавить факт: например, «Проекты сдаю в ProRes 422»"><button class="btn" id="cc-mmAdd">Запомнить</button></div>
+        <div class="cc-mmhint">Local AI запоминает сам, когда ты просишь («запомни…»), и подтягивает подходящие факты в новые чаты. Двойной клик — изменить.</div>
+        <div class="cc-mml" id="cc-mmList"></div>
+      </div>
+    </div>
+  </div>
+  <div class="modal hidden" id="prefs-ask">
+    <div class="sheet small">
+      <header>
+        <h2>Загрузить модели VC?</h2>
+        <button class="close" id="prefs-askX" aria-label="Закрыть">×</button>
+      </header>
+      <div class="askbody">
+        <p>Voice Cleaner работает офлайн, на этом Mac. Нужно окружение и две модели — DeepFilterNet3 и Inworld Voice Isolator, вместе около 850 МБ. Режим уже включён: скачать можно сейчас или позже в настройках.</p>
+      </div>
+      <div class="actions">
+        <button class="btn ghost" id="prefs-askLater">Позже</button>
+        <button class="btn primary" id="prefs-askGo">Загрузить</button>
+      </div>
+    </div>
+  </div>
+  <div class="setup" id="setup">
+    <div class="su-win"><div class="su-stage" id="su-stage"></div><nav class="su-dots" id="su-dots"></nav></div>
+  </div>
+  <div class="toast" id="toast"></div>
+
+<script src="/static/win.js"></script>
+<script src="/static/app.js"></script>
+<script src="/static/md.js"></script>
+<script src="/static/vd.js"></script>
+<script src="/static/vs.js"></script>
+<script src="/static/gm.js"></script>
+<script src="/static/ve_task.js"></script>
+<script src="/static/ve.js"></script>
+<script src="/static/vc.js"></script>
+<script src="/static/cc.js"></script>
+<script src="/static/img.js"></script>
+<script src="/static/img_edit.js"></script>
+<script src="/static/intro.js"></script>
+<script src="/static/setup.js"></script>
+<script>VG.boot();</script>
+</body>
+</html>

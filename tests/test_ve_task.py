@@ -1,0 +1,292 @@
+"""HIV-7 v28 VE «Задача»: rule planner, routing, the action library on real tiny media (ffmpeg), sync, guard on free-form
+shell, render wait, LLM planner with fake brains, never touching sources.  Run:  python tests/test_ve_task.py"""
+import json, os, subprocess, sys, tempfile, time
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_local as T  # noqa: E402  (isolated HOME, VM/VPN forbidden)
+from app import server, ve, ve_actions as A, ve_plan as PL, ve_task as VT  # noqa: E402
+
+A.OPEN_DRY = True
+VT.WAIT_POLL = 0.1
+RB = {"v": None}
+VT.RENDER_BUSY = lambda: RB["v"]
+app = server.create_app()
+C = app.test_client()
+W = Path(T.HOME) / "Съёмка 1"
+W.mkdir()
+FF = A.ffmpeg()
+
+
+def ff(*a):
+    subprocess.run([FF, "-hide_banner", "-loglevel", "error", "-y", *a], check=True)
+
+
+SPEECH = """
+import sys, wave
+import numpy as np
+path, secs, seed, offset = sys.argv[1], float(sys.argv[2]), int(sys.argv[3]), float(sys.argv[4])
+rng = np.random.default_rng(seed); sr = 48000; n = int((secs + 5) * sr)
+env = np.zeros(n, np.float32); t = 0
+while t < n:
+    L = int(rng.uniform(.08, .35) * sr)
+    if rng.random() < .7:
+        env[t:t + L] = rng.uniform(.3, 1) * np.hanning(min(L, n - t))
+    t += L + (int(rng.uniform(0, .8) * sr) if rng.random() < .3 else 0)
+x = np.convolve(rng.standard_normal(n).astype(np.float32) * env, np.ones(6) / 6, "same") * 0.5
+s = int(offset * sr); x = x[s:s + int(secs * sr)]
+w = wave.open(path, "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr)
+w.writeframes((np.clip(x, -1, 1) * 32767).astype(np.int16).tobytes()); w.close()
+"""
+
+
+def speech_wav(path: Path, secs: float, seed: int, offset: float = 0.0):
+    """Speech-like noise bursts (same seed = same «voice»); numpy may live in another python on the Mac (GigaAM / Homebrew)."""
+    subprocess.run([A.python_numpy(), "-c", SPEECH, str(path), str(secs), str(seed), str(offset)], check=True)
+
+
+# camera: 12 s, tone 3 s / silence 2 s pattern (for the pause tools)
+CAM = W / "A001.mp4"
+ff("-f", "lavfi", "-i", "testsrc2=s=320x240:r=25:d=12", "-f", "lavfi", "-i", "aevalsrc='if(lt(mod(t\\,5)\\,3)\\,0.5*sin(2*PI*440*t)\\,0)':s=48000:d=12",
+   "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(CAM))
+CAM2 = W / "A002.mp4"
+ff("-f", "lavfi", "-i", "testsrc=s=320x240:r=25:d=4", "-f", "lavfi", "-i", "sine=f=660:d=4", "-c:v", "libx264", "-preset", "ultrafast",
+   "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(CAM2))
+SNAP = {p: (p.stat().st_size, p.stat().st_mtime) for p in W.iterdir()}
+
+
+def wait_task(tid, states=("done", "error", "cancelled"), t=120):
+    end = time.time() + t
+    while time.time() < end:
+        d = C.get("/ve/api/tasks").get_json()["tasks"]
+        x = next((y for y in d if y["id"] == tid), None)
+        if x and x["state"] in states:
+            return x
+        time.sleep(0.15)
+    raise AssertionError(f"task {tid} timeout: {x}")
+
+
+def sources_untouched():
+    for p, (sz, mt) in SNAP.items():
+        assert p.exists() and p.stat().st_size == sz and p.stat().st_mtime == mt, f"source changed: {p}"
+
+
+def test_rules():
+    cases = {
+        "синхронизируй": ["sync"],
+        "нарежь видео": ["split_silence"],
+        "прогнать через Topaz и после нарезать": ["topaz_video", "split_silence"],
+        "прогони через топаз в 4К, потом нарежь на 3 части": ["topaz_video", "split_parts"],
+        "вырежи с 1:20 до 3:45 и 10:00-12:30, склей": ["cut"],
+        "убери паузы и выровняй громкость": ["remove_silence", "normalize_audio"],
+        "сожми до 50 мб": ["compress"], "извлеки звук в mp3": ["extract_audio"],
+        "сделай вертикальным 9:16 в 1080": ["convert"], "транскрибируй": ["transcribe"],
+        "https://youtu.be/x скачай и нарежь по 60 сек": ["download", "split_parts"],
+        "синхронизируй и открой в премьере": ["sync", "open_in_app"], "сделай прокси для монтажа": ["convert"], "склей все файлы и сделай xml": ["concat", "premiere_xml"],
+    }
+    for text, acts in cases.items():
+        r = PL.rules_plan(text)
+        assert [s["action"] for s in r["steps"]] == acts, (text, r["steps"])
+        assert r["confidence"] == 1.0, (text, r["unknown"])
+    r = PL.rules_plan("прогони через топаз в 4К, потом нарежь на 3 части")
+    assert r["steps"][0]["params"]["height"] == 2160 and r["steps"][1]["params"]["n"] == 3
+    r = PL.rules_plan("вырежи с 1:20 до 3:45 и 10:00-12:30, склей")
+    assert r["steps"][0]["params"]["ranges"] == [["1:20", "3:45"], ["10:00", "12:30"]] and r["steps"][0]["params"]["join"]
+    assert PL.rules_plan("перекрась небо в фиолетовый")["confidence"] == 0.0
+    # routing: podcast + link stays the old pipeline; local inputs always go to a task
+    assert not VT.wants_task("https://disk.yandex.ru/d/x подкаст Максима, гость Ельвич, нарежь", [])
+    assert not VT.wants_task("https://disk.yandex.ru/d/x нарежь", [])
+    assert VT.wants_task("https://youtu.be/x прогони через топаз", []) and VT.wants_task("нарежь", [str(W)])
+    assert VT.wants_task(f"синхронизируй {W}", [])
+    print("rules + routing ok")
+
+
+def test_library_direct():
+    out = Path(T.HOME) / "out_direct"
+    ctx = A.Ctx(outdir=out, sources=[CAM, CAM2])
+    parts = A.a_cut(ctx, [CAM], {"ranges": [["0:01", "0:03"], ["0:06", "0:08.5"]], "accurate": True})
+    assert len(parts) == 2 and abs(A.probe(parts[1])["duration"] - 2.5) < 0.15, [A.probe(x) for x in parts]
+    fast = A.a_cut(ctx, [CAM], {"ranges": [["2", "6"]], "accurate": False})
+    assert fast[0].exists() and A.probe(fast[0])["duration"] > 3
+    sp = A.a_split_parts(ctx, [CAM], {"n": 3})
+    assert len(sp) == 3 and all(abs(A.probe(x)["duration"] - 4) < 0.2 for x in sp)
+    sil, dur = A.detect_silence(ctx, CAM, -35, 0.7)
+    assert len(sil) >= 2 and abs(sil[0][0] - 3) < 0.15, sil
+    segs = A.a_split_silence(ctx, [CAM], {"min_len": 1.0})
+    assert len(segs) == 3, segs
+    ns = A.a_remove_silence(ctx, [CAM], {})
+    assert 8.0 < A.probe(ns[0])["duration"] < 9.6, A.probe(ns[0])
+    cc = A.a_concat(ctx, [CAM2, CAM], {})                       # same codecs -> stream copy, natural order A001, A002
+    assert abs(A.probe(cc[0])["duration"] - 16) < 0.3
+    v = A.a_convert(ctx, [CAM], {"format": "mp4", "aspect": "9:16", "height": 320})
+    i = A.probe(v[0]); assert i["height"] == 320 and i["width"] < i["height"], i
+    g = A.a_convert(ctx, [CAM2], {"format": "gif", "height": 120})
+    assert g[0].suffix == ".gif" and g[0].stat().st_size > 1000
+    c = A.a_compress(ctx, [CAM], {"target_mb": 0.3})
+    assert c[0].stat().st_size < 0.3 * 1.06 * 1024 * 1024, c[0].stat().st_size
+    a = A.a_extract_audio(ctx, [CAM], {"format": "mp3"}); assert A.probe(a[0])["audio"] and not A.probe(a[0])["video"]
+    n = A.a_normalize_audio(ctx, [CAM2], {"lufs": -16}); assert n[0].exists()
+    s = A.a_speed(ctx, [CAM2], {"factor": 2}); assert abs(A.probe(s[0])["duration"] - 2) < 0.2
+    f = A.a_frames(ctx, [CAM], {"every": "5"}); assert len(f) == 3 and all(x.suffix == ".jpg" for x in f)
+    x = A.a_premiere_xml(ctx, [CAM, CAM2], {"mode": "sequence", "name": "Тест"})
+    import xml.dom.minidom
+    dom = xml.dom.minidom.parse(str(x[0]))
+    want = 2 + sum(min(2, A.probe(f)["channels"] or 2) for f in (CAM, CAM2))
+    assert dom.getElementsByTagName("clipitem").length == want and "file://localhost" in x[0].read_text()
+    st = A.a_premiere_xml(ctx, [CAM, CAM2], {"mode": "stack"})
+    assert xml.dom.minidom.parse(str(st[0])).getElementsByTagName("track").length == want
+    # names never collide, sources untouched
+    again = A.a_extract_audio(ctx, [CAM], {"format": "mp3"}); assert again[0] != a[0] and "(2)" in again[0].name
+    o = A.Ctx(outdir=W, sources=[CAM]).out("A001.mp4")          # even writing into the source folder never reuses a source name
+    assert o != CAM and not o.exists()
+    sources_untouched()
+    print("library ok")
+
+
+def test_sync_action():
+    d = Path(T.HOME) / "Синк"
+    d.mkdir()
+    speech_wav(d / "zoom.wav", 70, 7, 0.0)
+    speech_wav(d / "cam_audio.wav", 60, 7, 4.25)
+    ff("-f", "lavfi", "-i", "testsrc2=s=320x240:r=25:d=60", "-i", str(d / "cam_audio.wav"), "-c:v", "libx264", "-preset", "ultrafast",
+       "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(d / "CAM_A.mp4"))
+    (d / "cam_audio.wav").unlink()
+    r = C.post("/ve/api/submit", json={"text": "синхронизируй", "inputs": [str(d)]}).get_json()
+    t = r["task"]
+    assert [s["action"] for s in t["plan"]] == ["sync"] and t["brain"]["id"] == "rules" and t["inventory"]["count"] == 2, t
+    assert C.post(f"/ve/api/task/{t['id']}/run", json={}).get_json()["ok"]
+    x = wait_task(t["id"])
+    assert x["state"] == "done", x
+    xml = [p for p in x["results"] if p.endswith(".xml")]
+    rep = json.loads(Path([p for p in x["results"] if p.endswith(".json")][0]).read_text())
+    assert xml and Path(xml[0]).exists() and Path(x["out_dir"]).name.startswith("VG ") and Path(x["out_dir"]).parent == d
+    st = {Path(f["file"]).name: f["start_sec"] for f in rep["files"]}
+    assert abs((st["CAM_A.mp4"] - st["zoom.wav"]) - 4.25) < 0.05, st
+    print("sync ok", st)
+
+
+def test_task_flow_and_edit():
+    r = C.post("/ve/api/submit", json={"text": "вырежи с 0:01 до 0:09, убери паузы и сожми", "inputs": [str(W)]}).get_json()
+    t = r["task"]
+    assert [s["action"] for s in t["plan"]] == ["cut", "remove_silence", "compress"], t["plan"]
+    assert t["state"] == "ready" and t["out_dir"].startswith(str(W) + "/VG ")
+    # edit: drop compress, change the cut, add frames
+    plan = t["plan"][:2]
+    plan[0]["params"]["ranges"] = [["0:00", "0:10"]]
+    plan.append({"action": "frames", "params": {"every": "4"}})
+    u = C.post(f"/ve/api/task/{t['id']}/update", json={"plan": plan}).get_json()
+    assert [s["action"] for s in u["task"]["plan"]] == ["cut", "remove_silence", "frames"]
+    assert C.post(f"/ve/api/task/{t['id']}/run", json={}).get_json()["ok"]
+    x = wait_task(t["id"])
+    assert x["state"] == "done", x
+    assert [s["status"] for s in x["plan"]] == ["done"] * 3
+    media = [p for p in x["results"] if p.endswith(".mp4")]
+    jpgs = [p for p in x["results"] if p.endswith(".jpg")]
+    assert len(media) == 2 and len(jpgs) >= 3, x["results"]               # 2 files without pauses + frames of both
+    assert (Path(x["out_dir"]) / "VG задача.txt").exists()
+    sources_untouched()
+    # the task folder is never picked up as an input next time
+    assert all(not p.parent.name.startswith("VG ") for p in A.expand_inputs([W]))
+    print("task flow + edit ok")
+
+
+def test_render_wait_and_cancel():
+    r = C.post("/ve/api/submit", json={"text": "сожми", "inputs": [str(CAM)]}).get_json()
+    tid = r["task"]["id"]
+    RB["v"] = {"app": "Premiere Pro", "cpu": 300}
+    j = C.post(f"/ve/api/task/{tid}/run", json={}).get_json()
+    assert not j["ok"] and j["need"] == "render" and "Premiere" in j["error"]
+    assert C.post(f"/ve/api/task/{tid}/run", json={"queue": True}).get_json()["ok"]      # «Подождать»
+    x = wait_task(tid, ("waiting_render",), 10)
+    assert "рендер" in x["msg"]
+    C.post(f"/ve/api/task/{tid}/allow_render")                                         # «Всё равно запустить»
+    x = wait_task(tid, ("done", "error"), 60)
+    assert x["state"] == "done", x
+    RB["v"] = None
+    # cancel a running step
+    r = C.post("/ve/api/submit", json={"text": "", "inputs": [str(CAM)], "mode": "task"}).get_json()
+    tid = r["task"]["id"]
+    C.post(f"/ve/api/task/{tid}/update", json={"plan": [{"action": "shell", "params": {"command": "sleep 20", "per_file": False}}]})
+    assert C.post(f"/ve/api/task/{tid}/run", json={}).get_json()["ok"]
+    time.sleep(0.6)
+    C.post(f"/ve/api/task/{tid}/cancel")
+    x = wait_task(tid, ("cancelled",), 10)
+    assert x["plan"][0]["status"] == "todo"
+    print("render wait + cancel ok")
+
+
+def test_shell_guard():
+    r = C.post("/ve/api/submit", json={"text": "", "inputs": [str(CAM)], "mode": "task"}).get_json()
+    tid = r["task"]["id"]
+    bad = [{"action": "shell", "params": {"command": "rm -rf {in}"}}]
+    u = C.post(f"/ve/api/task/{tid}/update", json={"plan": bad}).get_json()["task"]
+    assert u["plan"][0]["verdict"]["kind"] == "deny"
+    j = C.post(f"/ve/api/task/{tid}/run", json={}).get_json(); assert not j["ok"] and "запрещён" in j["error"]
+    for cmd in ("pkill -f 'Adobe Premiere Pro'", "killall Claude", "prlctl stop Windows", "sudo ffmpeg -i {in} x.mp4"):
+        u = C.post(f"/ve/api/task/{tid}/update", json={"plan": [{"action": "shell", "params": {"command": cmd}}]}).get_json()["task"]
+        assert u["plan"][0]["verdict"]["kind"] == "deny", (cmd, u["plan"][0]["verdict"])
+    ok = [{"action": "shell", "params": {"command": "ffmpeg -hide_banner -loglevel error -i {in} -vf hflip -c:a copy {out}"}}]
+    u = C.post(f"/ve/api/task/{tid}/update", json={"plan": ok}).get_json()["task"]
+    assert u["plan"][0]["verdict"]["kind"] == "ok", u["plan"][0]["verdict"]
+    assert C.post(f"/ve/api/task/{tid}/run", json={}).get_json()["ok"]
+    x = wait_task(tid)
+    assert x["state"] == "done" and len(x["results"]) == 1 and Path(x["results"][0]).exists(), x
+    sources_untouched()
+    print("shell guard ok")
+
+
+def test_llm_brains():
+    calls = []
+    VT.ASKERS["codex"] = lambda p: (calls.append(p) or 'Вот план: {"steps":[{"action":"convert","params":{"format":"mov","codec":"prores_proxy"},'
+                                    '"why":"прокси для монтажа"},{"action":"nope"}],"question":""}')
+    ve.LLM_SNAP.update(codex=True, vm_state="stopped")
+    r = C.post("/ve/api/submit", json={"text": "подготовь исходники под колор в резолве", "inputs": [str(W)]}).get_json()
+    t = r["task"]
+    if t["state"] == "planning":
+        t = wait_task(t["id"], ("ready",), 10)
+    assert t["brain"]["id"] == "codex" and [s["action"] for s in t["plan"]] == ["convert"], t
+    assert "A001.mp4" in calls[0] and "convert" in calls[0] and "topaz_video" in calls[0] or "Topaz" not in calls[0]
+    # the brain is unreachable -> rules plan with a hint, nothing crashes
+    VT.ASKERS["codex"] = lambda p: (_ for _ in ()).throw(RuntimeError("offline"))
+    r = C.post("/ve/api/submit", json={"text": "сожми и перекрась небо", "inputs": [str(CAM)]}).get_json()["task"]
+    if r["state"] == "planning":
+        r = wait_task(r["id"], ("ready",), 10)
+    assert r["brain"]["id"] == "rules" and [s["action"] for s in r["plan"]] == ["compress"] and any("не понял" in n for n in r["notes"]), r
+    ve.LLM_SNAP.update(codex=False)
+    assert PL.parse_llm_plan("<think>x</think>{\"steps\":[],\"question\":\"Какие таймкоды?\"}")["question"] == "Какие таймкоды?"
+    print("llm brains ok")
+
+
+def test_catalog_and_restart():
+    c = C.get("/ve/api/task/catalog").get_json()
+    assert {x["id"] for x in c["catalog"]} >= {"cut", "split_parts", "split_silence", "convert", "compress", "extract_audio", "sync",
+                                                  "concat", "topaz_video", "transcribe", "premiere_xml", "shell"}
+    assert c["programs"]["ffmpeg"]["found"] and "rules" in c["brains"]
+    # a VG restart mid-run -> error «Продолжить», done steps are kept and skipped
+    r = C.post("/ve/api/submit", json={"text": "извлеки звук и выровняй громкость", "inputs": [str(CAM2)]}).get_json()["task"]
+    assert C.post(f"/ve/api/task/{r['id']}/run", json={}).get_json()["ok"]
+    x = wait_task(r["id"])
+    t = VT.TASKS[r["id"]]
+    t.d["plan"][1].update(status="running")
+    t.d["state"] = "running"
+    t.save()
+    VT.TASKS.clear(); VT.load_all()
+    t = VT.TASKS[r["id"]]
+    assert t.d["state"] == "error" and "Продолжить" in t.d["error"] and t.d["plan"][0]["status"] == "done"
+    assert C.post(f"/ve/api/task/{r['id']}/retry").get_json()["ok"]
+    x = wait_task(r["id"])
+    assert x["state"] == "done" and sum(1 for s in x["plan"] if s["status"] == "done") == 2
+    C.post(f"/ve/api/task/{r['id']}/dismiss")
+    assert all(y["id"] != r["id"] for y in C.get("/ve/api/tasks").get_json()["tasks"])
+    print("catalog + restart ok")
+
+
+if __name__ == "__main__":
+    test_rules()
+    test_library_direct()
+    test_task_flow_and_edit()
+    test_render_wait_and_cancel()
+    test_shell_guard()
+    test_llm_brains()
+    test_catalog_and_restart()
+    test_sync_action()
+    print("all ok")

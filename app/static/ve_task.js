@@ -1,0 +1,345 @@
+/* VE «Задача» (HIV-7 v28): files / folder / link + plain words -> plan of steps (editable) -> run with progress.
+   Lives in the same card list as the podcast projects; ve.js calls VG.veTasks.render() on every state poll. */
+(() => {
+const G = (id) => document.getElementById(id);
+const api = (p, b) => VG.api("/ve" + p, b);
+const { esc, toast } = VG;
+const short = (p) => String(p || "").replace(/^\/Users\/[^/]+/, "~").replace(/^[A-Za-z]:\\Users\\[^\\]+/, "~");
+const base = (p) => String(p || "").split(/[\\/]/).filter(Boolean).pop() || p;   // C:\Папка\файл.mp4 too
+const mid = (n, k = 40) => n.length <= k ? n : n.slice(0, Math.ceil(k * .45)) + "…" + n.slice(-Math.floor(k * .55));
+const isFile = (p) => /\.[a-z0-9]{2,5}$/i.test(p);
+const SVG = (d, w = 2) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const I = {
+  folder: SVG('<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>'),
+  x: SVG('<path d="M6 6l12 12M18 6L6 18"/>'),
+  up: SVG('<path d="M7 14l5-5 5 5"/>'), down: SVG('<path d="M7 10l5 5 5-5"/>'),
+  ok: SVG('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 2.6), stop: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="6.5" width="11" height="11" rx="2"/></svg>',
+  file: SVG('<path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10A.5.5 0 0 1 7 20z"/><path d="M14 3.5V8h4"/>'),
+  link: SVG('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'),
+};
+const ST = { planning: "Составляю план…", ready: "План готов", running: "Выполняю", waiting_render: "Жду конца рендера", done: "Готово",
+  error: "Ошибка", cancelled: "Остановлено" };
+let catalog = [], programs = {}, brains = {};
+let inputs = [];                       // chips under the input bar (not yet submitted)
+const cards = new Map();               // id -> {el, sig}
+const open = new Set();
+
+async function loadCatalog() {
+  try { const r = await api("/api/task/catalog"); if (r.ok) { catalog = r.catalog; programs = r.programs; brains = r.brains; } } catch {}
+}
+const cat = (id) => catalog.find(c => c.id === id) || { label: id, params: [] };
+
+/* ---------- inputs under the bar ---------- */
+function addInputs(paths) {
+  for (const p of paths || []) if (p && !inputs.includes(p)) inputs.push(p);
+  chips(); G("ve-text").focus();
+}
+function chips() {
+  const box = G("ve-chips");
+  if (!box) return;
+  box.innerHTML = inputs.map((p, i) => `<span class="tchip" title="${esc(p)}">${isFile(p) ? I.file : I.folder}<b>${esc(base(p))}</b><button data-i="${i}" title="Убрать">${I.x}</button></span>`).join("");
+  box.classList.toggle("hidden", !inputs.length);
+  box.querySelectorAll("button").forEach(b => b.onclick = () => { inputs.splice(+b.dataset.i, 1); chips(); });
+  VG.modes.ve?.ibarRefresh?.();
+  if (inputs.length) api("/api/task/inspect", { paths: inputs }).then(r => {
+    if (!r?.ok || !G("ve-chips")) return;
+    let s = G("ve-chips").querySelector(".tinv");
+    if (!s) { s = document.createElement("span"); s.className = "tinv"; G("ve-chips").appendChild(s); }
+    s.textContent = invText(r);
+  });
+}
+function invText(v) {
+  if (!v || !v.count) return "нет медиафайлов";
+  const k = v.kinds || {}, n = (x, a, b, c) => x % 10 === 1 && x % 100 !== 11 ? a : (x % 10 >= 2 && x % 10 <= 4 && (x % 100 < 10 || x % 100 >= 20) ? b : c);
+  const parts = [];
+  if (k.video) parts.push(`${k.video} ${n(k.video, "видео", "видео", "видео")}`);
+  if (k.audio) parts.push(`${k.audio} ${n(k.audio, "аудио", "аудио", "аудио")}`);
+  if (k.image) parts.push(`${k.image} ${n(k.image, "фото", "фото", "фото")}`);
+  if (k.other) parts.push(`${k.other} других`);
+  return parts.join(" · ") + (v.duration ? " · " + VG.fmtClock(v.duration) : "");
+}
+function plusMenu(btn) {
+  let m = G("ve-plusmenu");
+  if (m) { m.remove(); return; }
+  m = document.createElement("div"); m.id = "ve-plusmenu"; m.className = "tmenu";
+  m.innerHTML = `<button data-a="files">${I.file}<span>Файлы…</span></button><button data-a="folder">${I.folder}<span>Папка с исходниками…</span></button>
+    <div class="tmhint">или перетащи файлы / папку в окно</div>`;
+  btn.parentElement.appendChild(m);
+  const close = (e) => { if (!m.contains(e.target) && e.target !== btn && !btn.contains(e.target)) { m.remove(); document.removeEventListener("mousedown", close); } };
+  setTimeout(() => document.addEventListener("mousedown", close), 0);
+  m.onclick = async (e) => {
+    const a = e.target.closest("button")?.dataset.a; if (!a) return;
+    m.remove();
+    const w = window.pywebview?.api;
+    if (!w) { toast("Выбор файлов работает в приложении — или перетащи их в окно"); return; }
+    if (a === "files") addInputs(await w.pick_files());
+    else { const p = await w.pick_folder(inputs[0] || null); if (p) addInputs([p]); }
+  };
+}
+
+/* ---------- param editors ---------- */
+const rangesToText = (v) => (v || []).map(r => `${r[0]}–${r[1]}`).join(", ");
+function textToRanges(t) {
+  return String(t || "").split(/[,;\n]+/).map(x => x.trim()).filter(Boolean).map(x => x.split(/\s*(?:–|—|-(?=\s*\d)|до|\.\.)\s*/).filter(Boolean)).filter(r => r.length === 2);
+}
+function paramField(step, spec, editable) {
+  const v = step.params[spec.key];
+  const dis = editable ? "" : " disabled";
+  const k = `data-k="${esc(spec.key)}" data-t="${spec.type}"`;
+  let inp;
+  switch (spec.type) {
+    case "bool": return `<label class="tp tbool"><input type="checkbox" ${k}${v ? " checked" : ""}${dis}><span>${esc(spec.label)}</span></label>`;
+    case "select": inp = `<select ${k}${dis}>${(spec.options || []).map(o => `<option${String(o) === String(v) ? " selected" : ""}>${esc(o)}</option>`).join("")}</select>`; break;
+    case "ranges": inp = `<input ${k} value="${esc(rangesToText(v))}" placeholder="1:20–3:45, 10:00–12:30"${dis}>`; break;
+    case "list": inp = `<input ${k} value="${esc((v || []).join(", "))}"${dis}>`; break;
+    case "textarea": inp = `<textarea ${k} rows="2" spellcheck="false" placeholder="ffmpeg -i {in} … {out}"${dis}>${esc(v ?? "")}</textarea>`; break;
+    case "int": case "float": inp = `<input ${k} type="number" step="${spec.type === "int" ? 1 : "any"}" value="${v ?? ""}"${dis}>`; break;
+    default: inp = `<input ${k} value="${esc(v ?? "")}"${dis}>`;
+  }
+  return `<label class="tp${spec.type === "textarea" ? " wide" : ""}"><span>${esc(spec.label)}</span>${inp}</label>`;
+}
+function readField(el) {
+  const t = el.dataset.t;
+  if (t === "bool") return el.checked;
+  if (t === "ranges") return textToRanges(el.value);
+  if (t === "list") return el.value.split(/[,\n]+/).map(x => x.trim()).filter(Boolean);
+  if (t === "int") return el.value === "" ? null : parseInt(el.value, 10);
+  if (t === "float") return el.value === "" ? null : parseFloat(el.value);
+  return el.value;
+}
+
+/* ---------- card ---------- */
+const editableState = (t) => ["ready", "error", "cancelled"].includes(t.state);
+function sig(t) {
+  return JSON.stringify([t.state, t.brain, t.notes, t.question, t.out_dir, t.results, t.inputs, t.allow_render, t.error, t.manual,
+    t.needs, t.engine_now, t.auto_run,
+    t.plan.map(s => [s.id, s.action, s.status, s.params, s.verdict, s.error, (s.outputs || []).length, s.preview])]);
+}
+
+/* ---------- requirement cards: «для этого нужно скачать / подключить X» ---------- */
+const DL = SVG('<path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/>');
+const SPARK = SVG('<path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1-5.1-1.9 5.1-1.9z"/>');
+const WAVE = SVG('<path d="M4 12h1.5M8 8v8M12 5v14M16 9v6M20 12h-1.5"/>');
+const sz = (b) => b ? VG.fmtSize(b) : "";
+function progressHtml(x) {
+  if (x.state === "running") return `<div class="trp"><div class="bar"><i style="width:${x.pct || 0}%"></i></div><span>${esc(x.msg || "ставлю")} · ${Math.floor(x.pct || 0)}%</span></div>`;
+  if (x.state === "error") return `<div class="trerr">${esc(x.error || "не вышло")}</div>`;
+  return "";
+}
+function dlButton(d) {
+  const run = d.state === "running";
+  return `<div class="topt dl${run ? " busy" : ""}">
+    <button data-a="install" data-parts="${esc((d.parts || []).join(","))}"${run || d.state === "done" ? " disabled" : ""}>${DL}<b>${esc(d.label)}</b><small>${esc([sz(d.bytes), d.note].filter(Boolean).join(" · "))}</small></button>
+    ${progressHtml(d)}</div>`;
+}
+function reqHtml(t) {
+  const auto = t.auto_run ? `<div class="trauto">Задача продолжится сама, как только всё будет готово</div>` : "";
+  return (t.needs || []).map(c => {
+    if (c.kind === "install") {
+      const btn = c.state === "running" ? "" : `<button class="btn primary" data-a="install" data-parts="${esc(c.parts.join(","))}">${DL}<span>${c.state === "error" ? "Попробовать ещё раз" : "Скачать"}${c.bytes ? " · " + sz(c.bytes) : ""}</span></button>`;
+      return `<div class="treq ${c.state}"><div class="trh"><span class="tri">${WAVE}</span><b>${esc(c.title)}</b></div>
+        <div class="trw">${esc(c.why)}</div>${progressHtml(c)}<div class="tra">${btn}</div>${auto}</div>`;
+    }
+    const ready = (c.options || []).filter(o => o.ready);
+    if (c.met) {
+      return `<div class="treq met"><div class="trh"><span class="tri">${SPARK}</span><span class="trl">${esc(c.title)}:</span>
+        <select data-a="engine" title="Чем делать таймкоды и выжимку">${ready.map(o => `<option value="${esc(o.id)}"${o.id === c.chosen ? " selected" : ""}>${esc(o.label)} — ${esc(o.note || "")}</option>`).join("")}</select></div></div>`;
+    }
+    const opts = (c.options || []).map(o => {
+      if (o.ready) return `<div class="topt"><button data-a="engine" data-e="${esc(o.id)}">${o.kind === "local" ? WAVE : SPARK}<b>${esc(o.label)}</b><small>${esc(o.note || "")}</small></button></div>`;
+      if (o.login) return `<div class="topt dim"><button data-a="login" data-who="${esc(o.id)}">${SPARK}<b>${esc(o.label)}</b><small>${esc(o.note || "")} — войти</small></button></div>`;
+      if (o.parts) return `<div class="topt dim"><button data-a="install" data-parts="${esc(o.parts.join(","))}"${o.state === "running" ? " disabled" : ""}>${DL}<b>${esc(o.label)}</b><small>${esc(o.note || "")}</small></button>${progressHtml(o)}</div>`;
+      return "";
+    }).join("");
+    const dls = (c.downloads || []).map(dlButton).join("");
+    return `<div class="treq"><div class="trh"><span class="tri">${SPARK}</span><b>${esc(c.title)}</b></div><div class="trw">${esc(c.why)}</div>
+      ${opts ? `<div class="topts">${opts}</div>` : ""}${dls ? `<div class="trsub">${ready.length ? "или скачать" : "Скачать"}:</div><div class="topts">${dls}</div>` : ""}${auto}</div>`;
+  }).join("");
+}
+function stepHtml(t, s, i, editable) {
+  const spec = cat(s.action);
+  const canEdit = editable && s.status !== "done";
+  const verdict = s.verdict ? `<span class="tverd ${s.verdict.kind}">${s.verdict.kind === "deny" ? "нельзя" : s.verdict.kind === "ask" ? "спрошу" : "можно"}${s.verdict.reason ? ": " + esc(s.verdict.reason) : ""}</span>` : "";
+  const fields = (spec.params || []).map(p => paramField(s, p, canEdit)).join("");
+  return `<div class="tstep ${s.status}" data-sid="${s.id}">
+    <div class="tsh">
+      <span class="tn">${s.status === "done" ? I.ok : i + 1}</span>
+      <b>${esc(s.label)}</b>${s.heavy ? '<span class="theavy" title="Тяжёлый шаг: ждёт конца рендера в Premiere / AE / AME">тяжёлый</span>' : ""}
+      <span class="tsm">${esc(s.status === "error" ? (s.error || "ошибка") : (s.msg || (s.why || "")))}</span>
+      <span class="tsp">${s.status === "running" ? Math.floor(s.pct || 0) + "%" : ""}</span>
+      ${canEdit ? `<span class="tsa"><button class="ib" data-a="up" title="Выше">${I.up}</button><button class="ib" data-a="down" title="Ниже">${I.down}</button><button class="ib danger" data-a="rm" title="Убрать шаг">${I.x}</button></span>` : ""}
+    </div>
+    ${s.status === "running" ? `<div class="bar"><i style="width:${s.pct || 0}%"></i></div>` : ""}
+    ${fields ? `<div class="tps">${fields}</div>` : ""}${verdict}
+    ${s.status === "done" && s.preview ? `<div class="tprev">${esc(s.preview)}</div>${(s.outputs || []).slice(0, 1).map(p => `<div class="tprevb"><button class="btn ghost" data-a="openfile" data-p="${esc(p)}">Открыть</button><button class="btn ghost" data-a="reveal" data-p="${esc(p)}">Показать в папке</button></div>`).join("")}` : ""}
+  </div>`;
+}
+function body(t) {
+  const editable = editableState(t);
+  const notes = [...(t.notes || []), ...(t.manual || [])].map(n => `<div class="tnote">${esc(n)}</div>`).join("") +
+    (t.question ? `<div class="tnote q">${esc(t.question)}</div>` : "");
+  const inv = `<div class="tinputs">${(t.inputs || []).map(p => `<span class="tchip sm" title="${esc(p)}">${isFile(p) ? I.file : I.folder}<b>${esc(base(p))}</b></span>`).join("")}
+    ${(t.links || []).map(l => `<span class="tchip sm" title="${esc(l)}">${I.link}<b>${esc(l.replace(/^https?:\/\/(www\.)?/, "").slice(0, 34))}</b></span>`).join("")}
+    <span class="tinv">${esc(invText(t.inventory))}</span></div>`;
+  const steps = t.plan.map((s, i) => stepHtml(t, s, i, editable)).join("") ||
+    (t.state === "planning" ? `<div class="tempty">${esc(t.msg || "Составляю план…")}</div>` : `<div class="tempty">План пустой — добавь шаг ниже или перепланируй</div>`);
+  const add = editable ? `<div class="tadd"><select data-a="add"><option value="">＋ Добавить шаг…</option>${catalog.map(c => `<option value="${c.id}"${c.available ? "" : " disabled"}>${esc(c.label)}${c.available ? "" : " — нет программы"}</option>`).join("")}</select></div>` : "";
+  const out = `<div class="tout"><span>Куда:</span><b class="vpath link" data-a="openout" title="${esc(t.out_dir)}">${esc(short(t.out_dir))}</b>${editable ? `<button class="btn ghost" data-a="pickout">Выбрать…</button>` : ""}</div>`;
+  const br = brains || {};
+  const opts = ["rules", "claude", "codex", "local", "local_load"].filter(k => br[k]).map(k => `<option value="${k}"${br[k].ready ? "" : " disabled"}>${esc(br[k].label)}${br[k].ready ? "" : " — нет"}</option>`).join("");
+  let btns = "";
+  if (t.state === "ready" || t.state === "cancelled") btns = `<button class="btn primary" data-a="run">Запустить</button><select class="btn sel" data-a="replan" title="Составить план заново"><option value="">Перепланировать…</option>${opts}</select>`;
+  else if (t.state === "error") btns = `<button class="btn primary" data-a="retry">Продолжить</button><button class="btn" data-a="restart">Начать заново</button>`;
+  else if (t.state === "running") btns = `<button class="btn" data-a="cancel">Остановить</button>`;
+  else if (t.state === "waiting_render") btns = `<button class="btn primary" data-a="allow_render">Всё равно запустить</button><button class="btn" data-a="cancel">Остановить</button>`;
+  else if (t.state === "done") btns = `<button class="btn primary" data-a="open">Открыть папку</button><button class="btn" data-a="restart">Сделать ещё раз</button>`;
+  const rs = [...(t.results || [])].sort((a, b) => (/\.(jpe?g|png|txt|srt|json|xml)$/i.test(a) ? 1 : 0) - (/\.(jpe?g|png|txt|srt|json|xml)$/i.test(b) ? 1 : 0));
+  t = { ...t, results: rs };
+  const res = (t.results || []).length ? `<div class="tres">${t.results.slice(0, 12).map(p => `<button data-a="reveal" data-p="${esc(p)}" title="${esc(p)}">${I.file}<span>${esc(mid(base(p)))}</span></button>`).join("")}${t.results.length > 12 ? `<span class="tinv">ещё ${t.results.length - 12}</span>` : ""}</div>` : "";
+  const err = t.state === "error" && t.error ? `<div class="vnote err">${esc(t.error)}</div>` : "";
+  const log = (t.log || []).length ? `<details class="tlog"><summary>Журнал</summary><pre>${esc(t.log.join("\n"))}</pre></details>` : "";
+  return inv + notes + reqHtml(t) + `<div class="tsteps">${steps}</div>` + add + out + err + res + `<div class="vacts">${btns}</div>` + log;
+}
+function skeleton(t) {
+  const el = document.createElement("div");
+  el.className = "vcard tcard enter open"; el.dataset.id = t.id;
+  el.innerHTML = `<div class="vtop"><div class="vtt"><div class="vtitle"><span class="vtag tk">Задача</span><b class="vname"></b><span class="vtag tb"></span></div></div>
+    <div class="vsum"><div class="bar"><i></i></div><span class="vpct"></span></div>
+    <div class="tctl"><button class="ib" data-a="open" title="Открыть папку результатов">${I.folder}</button><button class="ib danger" data-a="dismiss" title="Убрать карточку (файлы останутся)">${I.x}</button></div></div>
+    <div class="tstate"></div><div class="tbody"></div>`;
+  el.addEventListener("click", (e) => onClick(t.id, e));
+  el.addEventListener("change", (e) => onChange(t.id, e));
+  el.querySelector(".vtt").onclick = () => { el.classList.toggle("open"); if (el.classList.contains("open")) open.add(t.id); else open.delete(t.id); };
+  open.add(t.id);
+  requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove("enter")));
+  return el;
+}
+function update(c, t) {
+  const el = c.el;
+  el.className = el.className.replace(/\b(planning|ready|running|waiting_render|done|error|cancelled|waiting)\b/g, "").trim() + " " + t.state +
+    (t.state === "waiting_render" ? " waiting" : "");
+  el.querySelector(".vname").textContent = t.text || "Задача без описания";
+  el.querySelector(".vname").title = t.text || "";
+  el.querySelector(".tb").textContent = t.brain ? t.brain.label : "";
+  const showPct = ["running", "waiting_render", "done"].includes(t.state);
+  el.querySelector(".vsum").classList.toggle("hidden", !showPct);
+  el.querySelector(".vsum .bar > i").style.width = (t.pct || 0) + "%";
+  el.querySelector(".vpct").textContent = showPct ? Math.floor(t.pct || 0) + "%" : "";
+  const eta = t.eta && t.state === "running" ? " · осталось ~" + VG.fmtClock(t.eta) : "";
+  el.querySelector(".tstate").textContent = (ST[t.state] || t.state) + (t.state === "running" || t.state === "waiting_render" ? (t.msg ? ": " + t.msg : "") + eta : "");
+  const s = sig(t);
+  const focused = el.contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+  if (s !== c.sig && !focused) {
+    const det = el.querySelector(".tlog")?.open;
+    el.querySelector(".tbody").innerHTML = body(t);
+    if (det) el.querySelector(".tlog").open = true;
+    c.sig = s;
+  } else if (t.state === "running") {               // light update: only progress / messages
+    t.plan.forEach(st => {
+      const row = el.querySelector(`.tstep[data-sid="${st.id}"]`); if (!row) return;
+      const i = row.querySelector(".bar > i"); if (i) i.style.width = (st.pct || 0) + "%";
+      const p = row.querySelector(".tsp"); if (p) p.textContent = st.status === "running" ? Math.floor(st.pct || 0) + "%" : "";
+      const m = row.querySelector(".tsm"); if (m && st.msg) m.textContent = st.msg;
+    });
+    const pre = el.querySelector(".tlog pre"); if (pre) pre.textContent = (t.log || []).join("\n");
+  }
+  c.t = t;
+}
+function render(tasks, box) {
+  const ids = new Set(tasks.map(t => t.id));
+  for (const [id, c] of cards) if (!ids.has(id)) { c.el.remove(); cards.delete(id); }
+  tasks.forEach(t => {
+    let c = cards.get(t.id);
+    if (!c) { c = { el: skeleton(t), sig: "" }; cards.set(t.id, c); box.prepend(c.el); box.scrollTo({ top: 0, behavior: "smooth" }); }
+    update(c, t);
+  });
+}
+
+/* ---------- actions ---------- */
+async function post(id, action, b) {
+  const r = await api(`/api/task/${encodeURIComponent(id)}/${action}`, b || {});
+  if (r && r.ok === false) {
+    if (r.need === "render") {
+      if (confirm(`${r.error}\n\nОК — запустить сейчас (рендер станет медленнее)\nОтмена — поставить в очередь и начать сам после рендера`)) return post(id, "run", { ...(b || {}), allow_render: true });
+      return post(id, "run", { ...(b || {}), queue: true });
+    }
+    if (r.need === "requirements") {
+      toast(r.error || "Сначала подключи то, что нужно — карточка в задаче");
+      VG.modes.ve.refresh?.();
+      return r;
+    }
+    if (r.need === "ask") {
+      if (confirm(`${r.error}\n\nВыполнить этот шаг?`)) return post(id, "run", { ...(b || {}), allow_ask: true });
+      return r;
+    }
+    toast(r.error || "Не получилось");
+  }
+  VG.modes.ve.refresh?.();
+  return r;
+}
+function planOf(id) { return (cards.get(id)?.t?.plan || []).map(s => ({ id: s.id, action: s.action, params: { ...s.params }, why: s.why, status: s.status, outputs: s.outputs, media: s.media, reports: s.reports })); }
+async function onClick(id, e) {
+  const b = e.target.closest("[data-a]"); if (!b || b.tagName === "SELECT") return;
+  const a = b.dataset.a, c = cards.get(id), t = c?.t; if (!t) return;
+  e.stopPropagation();
+  if (["up", "down", "rm"].includes(a)) {
+    const sid = b.closest(".tstep").dataset.sid, plan = planOf(id), i = plan.findIndex(s => s.id === sid);
+    if (a === "rm") plan.splice(i, 1);
+    else { const j = a === "up" ? i - 1 : i + 1; if (j < 0 || j >= plan.length) return; [plan[i], plan[j]] = [plan[j], plan[i]]; }
+    return post(id, "update", { plan });
+  }
+  if (a === "pickout") {
+    const w = window.pywebview?.api; if (!w) { toast("Выбор папки работает в приложении"); return; }
+    const p = await w.pick_folder(t.out_dir.replace(/\/[^/]+$/, "")); if (p) post(id, "update", { out_dir: p });
+    return;
+  }
+  if (a === "openout") return post(id, "open");
+  if (a === "reveal") return post(id, "reveal", { path: b.dataset.p });
+  if (a === "openfile") return post(id, "openfile", { path: b.dataset.p });
+  if (a === "install") {
+    b.disabled = true;
+    return post(id, "install", { parts: (b.dataset.parts || "").split(",").filter(Boolean) });
+  }
+  if (a === "engine") return post(id, "engine", { engine: b.dataset.e });
+  if (a === "login") { toast("Открою вход в терминале — войди в браузере и вернись сюда"); return post(id, "login", { who: b.dataset.who }); }
+  if (a === "dismiss") {
+    if (["running", "waiting_render"].includes(t.state) && !confirm("Задача выполняется. Остановить и убрать карточку? Готовые файлы останутся.")) return;
+    c.el.classList.add("leaving"); setTimeout(() => { c.el.remove(); cards.delete(id); VG.modes.ve.layout?.(); }, 320);
+    return post(id, "dismiss");
+  }
+  if (a === "run") return post(id, "run", { plan: planOf(id) });
+  if (a === "restart" && t.state === "done" && !confirm("Сделать заново? Результаты пойдут в новую папку, старые останутся.")) return;
+  return post(id, a);
+}
+async function onChange(id, e) {
+  const el = e.target, t = cards.get(id)?.t; if (!t) return;
+  if (el.dataset.a === "add") {
+    if (!el.value) return;
+    const plan = planOf(id); plan.push({ action: el.value, params: {} });
+    return post(id, "update", { plan });
+  }
+  if (el.dataset.a === "engine") { el.blur(); return post(id, "engine", { engine: el.value }); }
+  if (el.dataset.a === "replan") {
+    const brain = el.value; if (!brain) return;
+    if (brain === "local_load" && !confirm("Загрузить gpt-oss-20b (~13 ГБ памяти) только чтобы составить план? Выгружу сам через 10 минут простоя.")) { el.value = ""; return; }
+    await api("/api/task/plan", { id, text: t.text, inputs: t.inputs, brain });
+    VG.modes.ve.refresh?.();
+    return;
+  }
+  if (el.dataset.k) {
+    const sid = el.closest(".tstep").dataset.sid, plan = planOf(id), s = plan.find(x => x.id === sid);
+    s.params[el.dataset.k] = readField(el);
+    el.blur();
+    return post(id, "update", { plan });
+  }
+}
+
+VG.veTasks = {
+  render, addInputs, plusMenu, loadCatalog,
+  inputs: () => inputs.slice(),
+  clearInputs() { inputs = []; chips(); },
+  count: () => cards.size,
+  busy: (tasks) => (tasks || []).some(t => ["planning", "running", "waiting_render"].includes(t.state) ||
+    (t.needs || []).some(c => c.state === "running" || (c.downloads || []).some(d => d.state === "running"))),
+};
+})();

@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "lastUsedProvider": "openai-compatible",
+  "providers": {
+    "openai-compatible": {
+      "settings": {
+        "provider": "openai-compatible",
+        "client": "openai-compatible",
+        "protocol": "openai-chat",
+        "baseUrl": "http://127.0.0.1:47621/v1",
+        "apiKey": "local",
+        "model": "qwen3.6-27b-local",
+        "contextWindow": 32768,
+        "maxTokens": 8192,
+        "timeout": 900000,
+        "capabilities": ["streaming", "tools"]
+      },
+      "updatedAt": "__NOW__",
+      "tokenSource": "manual"
+    }
+  }
+}

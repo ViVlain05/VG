@@ -1,0 +1,35 @@
+<!doctype html>
+<!-- VG intro check page (dev): ?a=0&b=8&n=24 → contact sheet of frames a..b; ?t=12.3 → one big frame; ?play=1 → play with sound -->
+<html lang="ru"><head><meta charset="utf-8"><title>VG intro</title>
+<style>
+  html, body { margin:0; background:#111; color:#ddd; font:12px -apple-system, system-ui, sans-serif; }
+  .sheet { display:grid; grid-template-columns:repeat(var(--cols,4), 1fr); gap:4px; padding:4px; }
+  .cell { position:relative; aspect-ratio:16/10; overflow:hidden; background:#000; }
+  .cell b { position:absolute; left:5px; top:3px; z-index:20; color:#ff0; font:600 12px ui-monospace, monospace; text-shadow:0 0 3px #000; }
+  .one { position:fixed; inset:0; }
+  .go { position:fixed; inset:0; display:grid; place-items:center; z-index:50; background:#000; cursor:pointer; }
+  .go span { color:#fff; font:500 18px -apple-system, system-ui; padding:14px 26px; border:1px solid rgba(255,255,255,.25); border-radius:999px; }
+</style></head><body>
+<script src="/static/intro.js"></script>
+<script>
+(async () => {
+  const q = new URLSearchParams(location.search);
+  if (q.has("play")) {
+    const host = document.createElement("div"); host.className = "one"; document.body.appendChild(host);
+    const go = document.createElement("div"); go.className = "go"; go.innerHTML = "<span>▶ Смотреть со звуком</span>"; document.body.appendChild(go);
+    go.onclick = async () => { go.remove(); const m = await VGIntro.mount(host, { audio: true }); await m.play(); host.style.transition = "opacity .6s"; host.style.opacity = "0"; };
+    return;
+  }
+  if (q.has("t")) {
+    const host = document.createElement("div"); host.className = "one"; document.body.appendChild(host);
+    const m = await VGIntro.mount(host, { audio: false }); m.render(+q.get("t")); return;
+  }
+  const a = +(q.get("a") || 0), b = +(q.get("b") || 8), n = +(q.get("n") || 24);
+  const box = document.createElement("div"); box.className = "sheet"; box.style.setProperty("--cols", q.get("cols") || 6); document.body.appendChild(box);
+  for (let i = 0; i < n; i++) {
+    const t = a + (b - a) * i / Math.max(1, n - 1);
+    const c = document.createElement("div"); c.className = "cell"; c.innerHTML = `<b>${t.toFixed(2)}</b>`; box.appendChild(c);
+    const m = await VGIntro.mount(c, { audio: false }); m.render(t);
+  }
+})();
+</script></body></html>

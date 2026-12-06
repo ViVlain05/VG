@@ -1,0 +1,16 @@
+# Python environments (heavy, rebuilt locally)
+.venv/
+.venv-*/
+__pycache__/
+*.pyc
+
+# macOS / build junk
+.DS_Store
+*.app/
+helpers/vgmic/build/
+
+# never commit secrets or personal data
+*.binarycookies
+*cookies*.txt
+img_vm_api.json
+*.env
