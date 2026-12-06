@@ -19,6 +19,17 @@ cp -R "$PYROOT" "$R/python"
 rm -f "$R/python/lib/python3.12/EXTERNALLY-MANAGED"
 "$UV" pip install --quiet --python "$R/python/bin/python3" \
   flask requests pywebview "yt-dlp[default,curl-cffi]" mutagen pycryptodomex brotli websockets certifi
+# pip wrote this build folder into the scripts' #! lines (bin/yt-dlp, which VD runs, would break on any other Mac,
+# and they'd carry the builder's home path): make them find python3 next to themselves, wherever VG.app lives
+for f in "$R/python/bin/"*; do
+  if [ -f "$f" ] && head -c 2 "$f" | grep -q '#!' && head -1 "$f" | grep -q "$R"; then
+    { printf '#!/bin/sh\n'"'''exec' \"\$(dirname -- \"\$0\")/python3\" \"\$0\" \"\$@\"\n' '''\n"; tail -n +2 "$f"; } > "$f.tmp"
+    chmod 755 "$f.tmp"; mv "$f.tmp" "$f"
+  fi
+done
+for p in "$R/python" "$PYROOT"; do                   # build-time prefixes (uv's own folder too) -> the installed one
+  sed -i '' "s#$p#/Applications/VG.app/Contents/Resources/python#g" "$R/python/lib/python3.12/_sysconfigdata__darwin_darwin.py"
+done
 
 echo "== code"
 git archive HEAD VERSION app engines launcher/boot.py bundle/icon_1024.png | tar -x -C "$R/code"
