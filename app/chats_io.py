@@ -432,21 +432,11 @@ def _reader_cmd(*args: str) -> list[str]:
 
 
 def login(site: str) -> None:
-    """Окно сайта: человек входит сам. Когда закроет окно — сразу читаем чаты."""
+    """Окно сайта: человек входит сам; как только вход есть, окно прячется и тот же процесс читает чаты."""
     if site not in SITES or _busy.get(site):
         return
-    _set(site, on=True, error="", note="Войди в открывшемся окне и закрой его")
-
-    def go():
-        _busy[site] = True
-        try:
-            subprocess.run(_reader_cmd("login", site), timeout=3600)
-        except Exception as e:  # noqa: BLE001
-            log("[chats] login:", e)
-        finally:
-            _busy[site] = False
-        pull(site)
-    threading.Thread(target=go, name=f"chats-login-{site}", daemon=True).start()
+    _set(site, on=True, error="")
+    threading.Thread(target=_go, args=(site, "login"), name=f"chats-login-{site}", daemon=True).start()
 
 
 def disconnect(site: str) -> None:
@@ -469,51 +459,70 @@ def pull(site: str, wait: bool = False) -> dict | None:
         return None
     if _busy.get(site):
         return {"busy": True}
-    box: dict = {}
+    if wait:
+        return _go(site, "pull")
+    threading.Thread(target=_go, args=(site, "pull"), name=f"chats-pull-{site}", daemon=True).start()
+    return {"started": True}
 
-    def go():
-        _busy[site] = True
-        _set(site, note="Читаю чаты…", error="")
+
+def _apply(site: str, res: dict) -> dict:
+    """Прочитанные чаты (все или часть, если чтение оборвалось) -> VG."""
+    chats, mt = [], {}
+    for d in res.get("chats") or []:
+        if d.get("same"):
+            continue
+        try:
+            ch = parse_chatgpt_conv(d["data"], d.get("project")) if site == "chatgpt" else parse_grok_web(d)
+        except Exception as e:  # noqa: BLE001 — один странный чат не должен ронять остальные
+            log("[chats] parse", site, d.get("id"), e)
+            continue
+        ch["src"] = f"{site}:{ch['id']}"
+        mt[ch["src"]] = str(d.get("mtime") or "")
+        chats.append(ch)
+    r = merge(SITES[site]["engine"], site, chats)
+    _stamp_mtimes(mt)
+    return r
+
+
+def _go(site: str, mode: str) -> dict:
+    """mode login: окно входа, затем чтение в нём же; pull: скрытое окно с сохранённым входом."""
+    if _busy.get(site):
+        return {"busy": True}
+    _busy[site] = True
+    box: dict = {}
+    try:
+        _set(site, note="Войди в открывшемся окне — дальше VG прочитает чаты сам" if mode == "login" else "Читаю чаты…",
+             error="")
         stage = WEB / "pull"
         stage.mkdir(parents=True, exist_ok=True)
         known, out = stage / f"{site}-known.json", stage / f"{site}-out.json"
+        left = read_json(out, {}) or {}
+        if left.get("chats"):                 # прошлое чтение дописало файл, когда VG уже был закрыт
+            _apply(site, left)
         out.unlink(missing_ok=True)
         write_json(known, _known(site))
-        try:
-            subprocess.run(_reader_cmd("pull", site, str(known), str(out)), timeout=3 * 3600)
-            res = read_json(out, {}) or {"state": "error", "err": "окно чтения закрылось без ответа"}
-            state = res.get("state")
-            if state == "login":
-                _set(site, error="Нужно войти: нажми «Войти»", note="")
-            elif state != "done":
-                _set(site, error=f"Не прочитал: {res.get('err') or state}", note="")
-            else:
-                chats, mt = [], {}
-                for d in res.get("chats") or []:
-                    if d.get("same"):
-                        continue
-                    ch = parse_chatgpt_conv(d["data"], d.get("project")) if site == "chatgpt" else parse_grok_web(d)
-                    ch["src"] = f"{site}:{ch['id']}"
-                    mt[ch["src"]] = str(d.get("mtime") or "")
-                    chats.append(ch)
-                r = merge(SITES[site]["engine"], site, chats)
-                _stamp_mtimes(mt)
-                box.update(r)
-                n = len(res.get("chats") or [])
-                _set(site, last=time.time(), count=n, error="", note=f"Чатов на сайте: {n} · новых {r['added']}, обновлено {r['updated']}")
-        except subprocess.TimeoutExpired:
-            _set(site, error="Чтение заняло слишком долго", note="")
-        except Exception as e:  # noqa: BLE001
-            log("[chats] pull", site, e)
-            _set(site, error=str(e)[:200], note="")
-        finally:
-            _busy[site] = False
-    if wait:
-        go()
-        return box
-    threading.Thread(target=go, name=f"chats-pull-{site}", daemon=True).start()
-    return {"started": True}
-
+        subprocess.run(_reader_cmd(mode, site, str(known), str(out)), timeout=3 * 3600)
+        res = read_json(out, {}) or {"state": "error", "err": "окно чтения закрылось без ответа"}
+        state, n = res.get("state"), len(res.get("chats") or [])
+        r = _apply(site, res) if n else {"added": 0, "updated": 0}
+        out.unlink(missing_ok=True)
+        box.update(r)
+        got = f"новых {r['added']}, обновлено {r['updated']}"
+        if state == "done":
+            _set(site, last=time.time(), count=n, error="", note=f"Чатов на сайте: {n} · {got}")
+        elif state == "login":
+            _set(site, error=("Окно закрыто до входа: нажми «Войти»" if mode == "login" and not n
+                              else "Вход в сайт слетел: нажми «Войти»"), note=got if n else "")
+        else:
+            _set(site, error=f"Не дочитал: {res.get('err') or state}" + (f" (успел: {got})" if n else ""), note="")
+    except subprocess.TimeoutExpired:
+        _set(site, error="Чтение заняло слишком долго", note="")
+    except Exception as e:  # noqa: BLE001
+        log("[chats] pull", site, e)
+        _set(site, error=str(e)[:200], note="")
+    finally:
+        _busy[site] = False
+    return box
 
 def _stamp_mtimes(mt: dict) -> None:
     if not mt:

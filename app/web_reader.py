@@ -123,6 +123,68 @@ def _profile() -> Path:
     return p
 
 
+# Вход есть? Ставит window.__vgAuth = 'yes' / 'no' (страница входа другого домена — 'no').
+JS_AUTH = {
+    "grok": r"""window.__vgAuth = 'wait'; (async () => { try {
+      if (location.host !== 'grok.com') { window.__vgAuth = 'no'; return; }
+      const r = await fetch('/rest/app-chat/conversations?pageSize=1', {credentials: 'include'});
+      window.__vgAuth = r.ok ? 'yes' : 'no'; } catch (e) { window.__vgAuth = 'no'; } })(); 1;""",
+    "chatgpt": r"""window.__vgAuth = 'wait'; (async () => { try {
+      if (location.host !== 'chatgpt.com') { window.__vgAuth = 'no'; return; }
+      const s = await (await fetch('/api/auth/session', {credentials: 'include'})).json();
+      window.__vgAuth = s && s.accessToken ? 'yes' : 'no'; } catch (e) { window.__vgAuth = 'no'; } })(); 1;""",
+}
+# Mac: своё постоянное хранилище WebKit. Главное окно VG (private_mode) при каждом запуске СТИРАЕТ
+# defaultDataStore этого же процесса-питона — вход в Grok/ChatGPT пропадал после перезапуска VG (Дима, 2026-12-07).
+STORE_UUID = "6D5C3F7A-2B1E-4C8D-9A0F-56E1B7C4D2A9"
+
+
+def _own_store() -> None:
+    if sys.platform != "darwin":
+        return
+    try:
+        import WebKit
+        from Foundation import NSUUID
+        from webview.platforms import cocoa
+        real = WebKit.WKWebsiteDataStore
+        if not hasattr(real, "dataStoreForIdentifier_"):       # macOS < 14: остаётся общее хранилище
+            return
+        store = real.dataStoreForIdentifier_(NSUUID.alloc().initWithUUIDString_(STORE_UUID))
+
+        class _DS:
+            @staticmethod
+            def defaultDataStore():
+                return store
+
+            def __getattr__(self, k):
+                return getattr(real, k)
+
+        class _Init:
+            @staticmethod
+            def init():
+                c = WebKit.WKWebViewConfiguration.alloc().init()
+                c.setWebsiteDataStore_(store)      # pywebview ставит хранилище уже ПОСЛЕ создания WKWebView — поздно
+                return c
+
+        class _Cfg:
+            @staticmethod
+            def alloc():
+                return _Init()
+
+            def __getattr__(self, k):
+                return getattr(WebKit.WKWebViewConfiguration, k)
+
+        class _WK:
+            WKWebsiteDataStore = _DS()
+            WKWebViewConfiguration = _Cfg()
+
+            def __getattr__(self, k):
+                return getattr(WebKit, k)
+        cocoa.WebKit = _WK()
+    except Exception as e:  # noqa: BLE001
+        print("web store:", e, file=sys.stderr)
+
+
 def _accessory() -> None:
     """Mac: скрытое окно чтения без значка в Dock."""
     if sys.platform != "darwin":
@@ -134,30 +196,67 @@ def _accessory() -> None:
         pass
 
 
-def _start(window, func=None, args=()) -> None:
+def _start(window, func=None) -> None:
     import webview
+    _own_store()
     kw = {"private_mode": False, "storage_path": str(_profile())}
     if sys.platform == "darwin":
         kw["user_agent"] = UA_MAC
-    webview.start(func, (window, *args) if func else None, **kw)
+    webview.start(func, window if func else None, **kw)
 
 
-def login(site: str) -> int:
-    import webview
-    w = webview.create_window(TITLES[site], SITES[site], width=1100, height=820)
-    _start(w)
-    return 0
+def _js(window, code: str):
+    try:
+        return window.run_js(code)
+    except Exception:  # noqa: BLE001 — страница как раз переходит на другой адрес
+        return None
 
 
-def pull(site: str, known_path: str, out_path: str) -> int:
+def _authed(window, site: str) -> bool:
+    _js(window, JS_AUTH[site])
+    for _ in range(40):
+        time.sleep(0.25)
+        v = _js(window, "window.__vgAuth || ''")
+        if v in ("yes", "no"):
+            return v == "yes"
+    return False
+
+
+def _read(window, site: str, known: dict, res: dict) -> None:
+    """Чтение всех чатов в уже открытой странице сайта -> res (state, err, chats)."""
+    js = (JS_GROK if site == "grok" else JS_GPT).replace("__KNOWN__", json.dumps(known))
+    window.run_js(js)
+    t0, last = time.time(), time.time()
+    while time.time() - t0 < 3 * 3600:
+        time.sleep(1.0)
+        st = json.loads(_js(window, "JSON.stringify({s: __vg.state, e: __vg.err})") or "{}")
+        while True:
+            part = json.loads(_js(window, "JSON.stringify(__vg.out.splice(0, 25))") or "[]")
+            if not part:
+                break
+            res["chats"].extend(part)
+            last = time.time()
+        if st.get("s") and st.get("s") != "run":
+            res["state"], res["err"] = st["s"], st.get("e") or ""
+            return
+        if time.time() - last > 900:
+            res["state"], res["err"] = "error", "сайт перестал отвечать"
+            return
+
+
+def _run(site: str, known_path: str, out_path: str, visible: bool) -> int:
+    """visible (вход): окно сайта; как только вход есть — окно прячется и чаты читаются тут же, в этом процессе.
+    Закрыл окно, не войдя, — state login. Скрытое (обновление): сразу читать с сохранённым входом."""
     import webview
     known = {}
     try:
         known = json.loads(Path(known_path).read_text(encoding="utf-8")) or {}
     except (OSError, ValueError):
         pass
-    res: dict = {"state": "error", "err": "не дождался страницы", "chats": []}
+    res: dict = {"state": "login" if visible else "error", "err": "вход не выполнен" if visible else "не дождался страницы",
+                 "chats": []}
     out = Path(out_path)
+    done = threading.Event()
 
     def write() -> None:
         tmp = out.with_suffix(".tmp")
@@ -166,50 +265,44 @@ def pull(site: str, known_path: str, out_path: str) -> int:
 
     def work(window) -> None:
         try:
-            ok = window.events.loaded.wait(90)
-            if not ok:
+            if not window.events.loaded.wait(90):
                 return
-            time.sleep(4)                         # сайт дорисовывается / проходит проверку браузера
-            js = (JS_GROK if site == "grok" else JS_GPT).replace("__KNOWN__", json.dumps(known))
-            window.run_js(js)
-            t0, last = time.time(), time.time()
-            while time.time() - t0 < 3 * 3600:
-                time.sleep(1.0)
-                st = json.loads(window.run_js("JSON.stringify({s: __vg.state, n: __vg.n, t: __vg.total, e: __vg.err, k: __vg.out.length})") or "{}")
-                while True:
-                    part = json.loads(window.run_js("JSON.stringify(__vg.out.splice(0, 25))") or "[]")
-                    if not part:
-                        break
-                    res["chats"].extend(part)
-                    last = time.time()
-                if st.get("s") != "run":
-                    res["state"], res["err"] = st.get("s"), st.get("e") or ""
-                    break
-                if time.time() - last > 900:
-                    res["state"], res["err"] = "error", "сайт перестал отвечать"
-                    break
+            time.sleep(3)                         # сайт дорисовывается / проходит проверку браузера
+            if visible:
+                while not done.is_set() and not _authed(window, site):
+                    time.sleep(2)
+                if done.is_set():
+                    return
+                window.set_title("Вход есть — VG читает чаты")
+                time.sleep(1.5)
+                window.hide()
+            _read(window, site, known, res)
         except Exception as e:  # noqa: BLE001
-            res["state"], res["err"] = "error", str(e)[:300]
+            if not done.is_set():
+                res["state"], res["err"] = "error", str(e)[:300]
         finally:
             write()
+            time.sleep(1.5)                       # WebKit дописывает куки на диск
             try:
                 window.destroy()
             except Exception:  # noqa: BLE001
                 pass
 
-    _accessory()
-    w = webview.create_window("VG · чтение чатов", SITES[site], hidden=True, width=900, height=700)
+    if not visible:
+        _accessory()
+    w = webview.create_window(TITLES[site] if visible else "VG · чтение чатов", SITES[site], hidden=not visible,
+                              width=1100 if visible else 900, height=820 if visible else 700)
+    w.events.closed += lambda: done.set()
     _start(w, work)
-    if not out.exists():
+    done.set()
+    if not out.exists() or (visible and res["state"] == "login"):
         write()
     return 0
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) >= 2 and argv[1] in SITES:
-        if argv[0] == "login":
-            return login(argv[1])
-        if argv[0] == "pull" and len(argv) >= 4:
-            return pull(argv[1], argv[2], argv[3])
-    print("usage: --vg-web login|pull <grok|chatgpt> [known out]", file=sys.stderr)
+    if len(argv) >= 4 and argv[0] in ("login", "pull") and argv[1] in SITES:
+        return _run(argv[1], argv[2], argv[3], argv[0] == "login")
+    print("usage: --vg-web login|pull <grok|chatgpt> <known> <out>", file=sys.stderr)
     return 2
+

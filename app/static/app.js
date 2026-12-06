@@ -941,7 +941,7 @@ VG.chats = {
   async site(s, a) {
     const r = await VG.api(`/api/chats/site/${s}/${a}`, {}).catch(() => null);
     if (r && r.sites) this.sites = r.sites;
-    if (a === "login") VG.toast("Открыл окно сайта. Войди и закрой окно — VG прочитает чаты");
+    if (a === "login") VG.toast("Открыл окно сайта. Войди — окно спрячется само, и VG прочитает чаты");
     this.render();
     clearTimeout(this.tm); this.tm = setTimeout(() => this.load(), 2000);
   },
