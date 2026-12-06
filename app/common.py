@@ -14,6 +14,18 @@ import sys
 
 IS_WIN = sys.platform == "win32"
 HOME = Path.home()
+
+if IS_WIN and not getattr(subprocess.Popen, "_vg_safe_text", False):
+    # Windows (2026-12-07): text-mode subprocesses decode with the ANSI code page (cp1252), so Russian console output
+    # (cp866) crashed the reader thread and the caller got no output at all. Undecodable bytes become «?» instead.
+    _popen_init = subprocess.Popen.__init__
+
+    def _safe_init(self, *a, **kw):
+        if (kw.get("text") or kw.get("universal_newlines")) and not kw.get("errors"):
+            kw["errors"] = "replace"
+        _popen_init(self, *a, **kw)
+    subprocess.Popen.__init__ = _safe_init
+    subprocess.Popen._vg_safe_text = True
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = Path(__file__).resolve().parent / "static"
 if IS_WIN:                                   # Windows build (2026-12-06): %APPDATA%\VG, log next to the data

@@ -427,7 +427,7 @@ function pickMenu(btn, items, curV, key) {
 const ENG_TAB = { claude: "CC", local: "LAI", grok: "GROK", codex: "Codex", pc: "PC" };
 /* CLI engines signed in with the user's own subscription (cc.py CLI) */
 const CLI_UI = {
-  grok: { name: "Grok", plan: "подписка SuperGrok", installMsg: "Ставлю Grok — около минуты. Потом нужно будет войти своей подпиской",
+  grok: { name: "Grok", plan: "Grok Build", installMsg: "Ставлю Grok — около минуты. Потом нужно будет войти своей подпиской",
           loginMsg: "Открыл Терминал: войди в браузере своей подпиской SuperGrok и вернись сюда" },
   codex: { name: "Codex", plan: "аккаунт ChatGPT", installMsg: "Ставлю Codex — около минуты. Потом нужно будет войти своим ChatGPT",
            loginMsg: "Открыл Терминал: войди в браузере своим аккаунтом ChatGPT и вернись сюда" },
@@ -468,9 +468,49 @@ async function cliConnect(k, force) {
     cliWatch(k);
     return;
   }
-  const r = await api(`/api/${k}/login`, {});
-  toast(r.ok ? U.loginMsg : r.error);
-  cliWatch(k);
+  cliLoginMenu(k);
+}
+/* How to sign in: Grok — the Grok account (SuperGrok / X), the Cursor account, or the user's own xAI API key;
+   Codex — the ChatGPT plan or an OpenAI API key. Grok Bot is xAI's separate app: nothing outside it can sign in to it. */
+const CENTER = () => ({ x: window.innerWidth / 2 - 150, y: window.innerHeight / 3 });
+function cliLoginMenu(k) {
+  const U = CLI_UI[k], ms = $("model"), vis = !!(ms && ms.offsetParent);
+  const item = (v, t, s) => `<button class="mi" data-v="${v}"><span class="tx">${t}<small>${s}</small></span></button>`;
+  const html = `<div class="mh">${U.name} · как войти</div>` + (k === "grok"
+    ? item("s:grok", "Аккаунт Grok", "SuperGrok / X · в окне выбери «Sign in with Grok»")
+      + item("s:cursor", "Аккаунт Cursor", "тариф Cursor · в окне выбери «Sign in with Cursor»")
+      + item("key", "Ключ API xAI", "оплата за запросы · ключ с console.x.ai")
+      + `<div class="sep"></div><div class="mh" style="text-transform:none;letter-spacing:0">Grok Bot — отдельное приложение xAI, войти в него отсюда нельзя</div>`
+    : item("s:chatgpt", "Подписка ChatGPT", "Plus / Pro · войти в браузере")
+      + item("key", "Ключ API OpenAI", "оплата за запросы · ключ с platform.openai.com"));
+  openMenu(vis ? ms : $("menu"), html, async (v) => {
+    if (v === "key") return cliKeyMenu(k, vis ? ms : null);
+    const r = await api(`/api/${k}/${k === "grok" ? "relogin" : "login"}`, {});
+    toast(r.ok ? (k === "grok" ? `Открыл вход: в окне выбери «Sign in with ${v === "s:cursor" ? "Cursor" : "Grok"}» (Enter) и войди в браузере`
+                               : U.loginMsg) : r.error);
+    if (r[k]) S[k] = r[k];
+    k === "grok" ? cliWatchPlan() : cliWatch(k);
+  }, vis ? undefined : CENTER());
+}
+function cliKeyMenu(k, btn) {
+  const html = `<div class="mh">${k === "grok" ? "Ключ API xAI" : "Ключ API OpenAI"}</div>
+    <div style="padding:4px 10px 8px"><input id="cc-apikey" type="password" autocomplete="off" spellcheck="false" placeholder="${k === "grok" ? "xai-…" : "sk-…"}"
+      style="width:260px;padding:8px 10px;border-radius:8px;border:1px solid #333;background:#111;color:#fff;font:inherit"></div>
+    <button class="mi" data-v="save"><span class="tx">Сохранить ключ<small>хранится только на этом компьютере</small></span></button>`;
+  let key = "";
+  openMenu(btn || $("menu"), html, async (v) => {
+    if (v !== "save") return;
+    const r = await api(`/api/${k}/apikey`, { key });
+    toast(r.ok ? `${CLI_UI[k].name}: ключ сохранён` : r.error);
+    if (r[k]) S[k] = r[k];
+    if (r.ok) load();
+  }, btn ? undefined : CENTER());
+  const inp = $("cc-apikey");
+  if (inp) {
+    inp.oninput = () => { key = inp.value; };
+    inp.onkeydown = (e) => { if (e.key === "Enter") $("menu").querySelector('[data-v="save"]')?.click(); };
+    setTimeout(() => inp.focus(), 30);
+  }
 }
 const cliTimer = {};
 function cliWatch(k) {          // poll until installed + signed in (install ~1 min, sign-in up to a few minutes)
@@ -487,6 +527,22 @@ function cliWatch(k) {          // poll until installed + signed in (install ~1 
     if (++n > 120) clearInterval(cliTimer[k]);
   }, 5000);
 }
+function cliWatchPlan() {      // after «Войти через SuperGrok»: poll until the CLI signs in with a paid Grok plan
+  clearInterval(cliTimer.plan);
+  let n = 0;
+  cliTimer.plan = setInterval(async () => {
+    const r = await api("/api/grok/check", {}).catch(() => null);
+    if (r?.grok) {
+      S.grok = r.grok;
+      if (r.grok.logged_in && !r.grok.wrong_plan) {
+        clearInterval(cliTimer.plan);
+        toast("Grok подключён" + (r.grok.tier ? ": " + r.grok.tier : "") + ". Нажми «Повторить»");
+        renderConv();
+      }
+    }
+    if (++n > 72) clearInterval(cliTimer.plan);
+  }, 5000);
+}
 function cliModelMenu(k) {
   const c = cur && chatOf(cur), curV = (c && c.model) || S.settings[k + "_model"] || "default";
   const g = S[k] || {}, U = CLI_UI[k];
@@ -496,7 +552,7 @@ function cliModelMenu(k) {
   });
   html += `<div class="sep"></div><button class="mi" data-v="relogin"><span class="tx">Войти заново<small>другой аккаунт или вход истёк</small></span></button>`;
   openMenu($("model"), html, async (v) => {
-    if (v === "relogin") return cliConnect(k, true);
+    if (v === "relogin") return cliLoginMenu(k);
     apply(await api("/api/settings", { model: v, chat: cur }));
   });
 }
@@ -575,6 +631,12 @@ function workHtml(c) {
     return `<div class="cc-work idle err vpn"><div class="top"><span class="tog">${I.spark}</span><span class="act">${esc(c.status_text || "Прервано: VPN")}</span></div>
       <div class="sub">VPN ушёл из CA/US — сеть Windows отключена, Windows во сне${pct}. Когда VPN CA/US вернётся, продолжу ту же сессию.</div>
       <div class="cont"><button class="btn cc-cont" data-cont="1">Продолжить</button></div></div>`;
+  }
+  if (c.status === "error" && c.wrong_plan) {   // Grok CLI signed in with a free (Cursor) account, not the user's SuperGrok
+    const g = S.grok || {}, acct = g.account ? ` (${esc(g.account)}${g.tier ? ", " + esc(g.tier) : ""})` : "";
+    return `<div class="cc-work idle err limit"><div class="top"><span class="tog">${I.spark}</span><span class="act">Лимит Grok исчерпан: тариф Free</span></div>
+      <div class="sub">Программа Grok (Grok Build) теперь считает лимит по тарифу Cursor${acct}, а подписка SuperGrok на неё не действует. Можно войти другим аккаунтом (Grok или Cursor с платным тарифом) или своим ключом API xAI — «Сменить вход». Потом «Повторить».</div>
+      <div class="cont"><button class="btn cc-cont" data-grok-relogin="1">Сменить вход</button> <button class="btn cc-cont" data-cont="1">Повторить</button></div></div>`;
   }
   if (c.status === "error" && c.limit_hit) {   // LAI ran out of steps: resume the same task with a fresh budget
     const pct = run.pct != null ? ` · сделано ${Math.round(run.pct)}%` : "";
@@ -689,6 +751,8 @@ function renderConv() {
       S = { settings: r.settings, projects: r.projects, chats: r.chats, limits: r.limits, local: r.local || S.local, engines: r.engines || S.engines, devices: r.devices || S.devices, grok: r.grok || S.grok, codex: r.codex || S.codex }; msgs = r.messages || [];
       renderConv(); renderTree(); poll();
     };
+    const gb = el.querySelector("[data-grok-relogin]");
+    if (gb) gb.onclick = () => cliLoginMenu("grok");
     const w = el.querySelector(".cc-work[data-c]");
     if (w) w.querySelector(".tog").onclick = () => { w.classList.toggle("open"); w.classList.contains("open") ? openWork.add(c.id) : openWork.delete(c.id); };
   }

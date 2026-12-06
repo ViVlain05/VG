@@ -1258,6 +1258,12 @@ def api_cli(eng: str, action: str):
             m.login()
         elif action == "check":
             m.logged_in(force=True)
+            if hasattr(m, "about"):
+                m.about(force=True)
+        elif action == "relogin" and hasattr(m, "relogin"):
+            m.relogin()
+        elif action == "apikey":               # the user's own API key, typed into VG (pay per request)
+            m.set_api_key(str((request.get_json(silent=True) or {}).get("key") or ""))
         else:
             return jsonify(ok=False, error="нет такого действия"), 404
     except Exception as e:  # noqa: BLE001
@@ -1377,6 +1383,20 @@ def api_chat_action(cid, action):
         save_messages(cid, msgs)
         c["pending"] = m["id"]
         c["status"], c["status_text"], c["updated"] = "waiting_backend", WAITING_LOCAL, now
+        save(s)
+        if AUTO_RUN:
+            start_turn(cid)
+        return jsonify(ok=True, chat=c, messages=msgs_out(c, msgs), **public(s))
+    elif action == "continue" and c.get("wrong_plan"):   # Grok signed in again with SuperGrok: send the last message again
+        msgs = messages(cid)
+        last = next((m for m in reversed(msgs) if m.get("role") == "user"), None)
+        if not last:
+            return jsonify(ok=False, error="Нечего повторять")
+        if cli_mod("grok").wrong_plan():
+            return jsonify(ok=False, error="У Grok всё ещё тариф Free: лимит не вернулся")
+        now = time.time()
+        c.update(pending=last["id"], wrong_plan=False, error=None, status="waiting_backend", status_text=CLI["grok"]["wait"],
+                 updated=now)
         save(s)
         if AUTO_RUN:
             start_turn(cid)
@@ -2092,6 +2112,10 @@ def run_turn_cli(cid: str, timeout: float = 3600) -> str:
             x["status"], x["status_text"] = "done", ""
         else:
             x["status"], x["status_text"] = "error", acc.get("error") or f"{CLI[eng]['name']} не ответил"
+            # Grok answering from a free Cursor sign-in instead of the user's SuperGrok: the chat offers to sign in again
+            x["wrong_plan"] = eng == "grok" and mod.wrong_plan(x["status_text"])
+            if x["wrong_plan"] and not sid_before:
+                x["session_id"] = None          # that session never started: «Повторить» opens a fresh one
         x["run"] = run
     _update_chat(cid, finish)
     if final:

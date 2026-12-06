@@ -128,7 +128,8 @@ def test_setup_and_ui():
     from app import setup
     assert "grok" in setup.MODE and setup.comp("grok")["kind"] == "grok"
     js = (T.ROOT / "app" / "static" / "cc.js").read_text()
-    assert 'grok: "GROK"' in js and "cliConnect" in js and "/api/${k}/login" in js
+    assert 'grok: "GROK"' in js and "cliConnect" in js and "cliLoginMenu" in js and '"relogin" : "login"' in js
+    assert "/api/${k}/apikey" in js and "Sign in with Grok" in js and "Grok Bot" in js
     print("setup/ui ok")
 
 

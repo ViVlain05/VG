@@ -37,11 +37,51 @@ def binary() -> str | None:
     return shutil.which("grok")
 
 
+KEY_FILE = HOME / ".config" / "vg" / "xai_api_key"     # «Ключ API xAI» sign-in (pay per request at console.x.ai)
+
+
+def api_key() -> str:
+    try:
+        return KEY_FILE.read_text().strip()
+    except OSError:
+        return ""
+
+
 def _env() -> dict:
     env = dict(os.environ)
     env["PATH"] = os.pathsep.join(str(d) for d in BIN_DIRS) + os.pathsep + env.get("PATH", "/usr/bin:/bin")
     env.setdefault("TERM", "dumb")
+    k = api_key()
+    if k:
+        env["XAI_API_KEY"] = k
     return env
+
+
+def set_api_key(key: str) -> None:
+    """Sign in with the user's own xAI API key: sign the session out (a session token wins over the key), keep the key
+    in ~/.config/vg (owner-only), every run gets XAI_API_KEY. An empty key removes it."""
+    key = (key or "").strip()
+    b = binary()
+    if not b:
+        raise RuntimeError("Grok ещё не установлен")
+    if key and not re.fullmatch(r"xai-[A-Za-z0-9_-]{20,}", key):
+        raise RuntimeError("Это не похоже на ключ xAI (начинается с xai-)")
+    if key:
+        try:
+            subprocess.run([b, "logout"], capture_output=True, text=True, timeout=30, env=_env(),
+                           creationflags=0x08000000 if IS_WIN else 0)
+        except Exception as e:  # noqa: BLE001
+            log("[grok] logout:", e)
+        KEY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        KEY_FILE.write_text(key)
+        try:
+            os.chmod(KEY_FILE, 0o600)
+        except OSError:
+            pass
+    else:
+        KEY_FILE.unlink(missing_ok=True)
+    _st["v"] = None
+    _about.update(t=0.0, v={})
 
 
 def logged_in(force: bool = False) -> bool:
@@ -51,7 +91,9 @@ def logged_in(force: bool = False) -> bool:
         return _st["v"]
     b = binary()
     ok = False
-    if b:
+    if b and api_key():
+        ok = True
+    elif b:
         try:
             r = subprocess.run([b, "whoami"], capture_output=True, text=True, timeout=20, env=_env())
             out = (r.stdout + r.stderr).strip()
@@ -93,11 +135,80 @@ def models() -> list[dict]:
     return out
 
 
+# Grok Build 2.x («unified», 2026-12): the CLI signs in through a Cursor session. Signed in with an account that has no
+# SuperGrok, every turn fails with Cursor's «You've hit your usage limit: Get Cursor Pro…», while the SuperGrok limit is
+# untouched. `grok about` shows the plan of the account the CLI really uses («Subscription Tier  Free»).
+FREE_TIERS = {"free", "hobby", "unknown"}
+WRONG_PLAN_RE = re.compile(r"cursor pro|usage limit|subscription tier\s+free|upgrade to (?:super)?grok", re.I)
+_about: dict = {"t": 0.0, "v": {}, "busy": False}
+
+
+def about(force: bool = False) -> dict:
+    """{tier, email} of the account the CLI signs in with (`grok about`); cached 5 min."""
+    if not force and _about["v"] and time.time() - _about["t"] < 300:
+        return _about["v"]
+    b, v = binary(), {}
+    if b:
+        try:
+            r = subprocess.run([b, "about"], capture_output=True, text=True, timeout=25, env=_env())
+            for line in (r.stdout or "").splitlines():
+                m = re.match(r"\s*(Subscription Tier|User Email|CLI Version)\s{2,}(.+?)\s*$", line)
+                if m:
+                    v[{"Subscription Tier": "tier", "User Email": "email", "CLI Version": "version"}[m.group(1)]] = m.group(2)
+        except Exception as e:  # noqa: BLE001
+            log("[grok] about:", e)
+    _about.update(t=time.time(), v=v)
+    return v
+
+
+def about_cached() -> dict:
+    if (not _about["v"] or time.time() - _about["t"] > 300) and not _about["busy"]:
+        _about["busy"] = True
+
+        def go():
+            try:
+                about(force=True)
+            finally:
+                _about["busy"] = False
+        threading.Thread(target=go, daemon=True, name="grok-about").start()
+    return _about["v"]
+
+
+def wrong_plan(error: str = "") -> bool:
+    """True when Grok answers from an account without SuperGrok (a free Cursor sign-in), not from the user's plan."""
+    if error and WRONG_PLAN_RE.search(error):
+        return True
+    if api_key():                      # paid per request: no plan to be wrong about
+        return False
+    t = (about_cached().get("tier") or "").strip().lower()
+    return bool(t) and t in FREE_TIERS and logged_in_cached()
+
+
+def relogin() -> None:
+    """Sign out of the wrong account and sign in again: Terminal opens `grok logout; grok login`, the browser opens,
+    the user signs in with the account that has SuperGrok. VG never sees the password."""
+    b = binary()
+    if not b:
+        raise RuntimeError("Grok ещё не установлен")
+    KEY_FILE.unlink(missing_ok=True)
+    try:
+        subprocess.run([b, "logout"], capture_output=True, text=True, timeout=30, env=_env(),
+                       creationflags=0x08000000 if IS_WIN else 0)
+    except Exception as e:  # noqa: BLE001
+        log("[grok] logout:", e)
+    _st["v"] = None
+    _about.update(t=0.0, v={})
+    run_in_terminal(f'"{b}" login' if IS_WIN else f"{b} login")
+
+
 def public() -> dict:
     b = binary()
     job = _st.get("job") or {}
+    a = about_cached() if b else {}
     return {"installed": bool(b), "logged_in": bool(b) and logged_in_cached(), "models": models(),
-            "installing": job.get("state") == "running", "error": job.get("error", "")}
+            "installing": job.get("state") == "running", "error": job.get("error", ""),
+            "tier": "ключ API" if api_key() else a.get("tier", ""), "account": "" if api_key() else a.get("email", ""),
+            "auth": "key" if api_key() else "session", "wrong_plan": bool(b) and wrong_plan()}
 
 
 def install() -> None:
@@ -121,10 +232,12 @@ def install() -> None:
 
 
 def login() -> None:
-    """Sign-in happens in Terminal: `grok login` opens the browser, the user signs in with their subscription."""
+    """Sign-in happens in Terminal: `grok login` asks «Sign in with Grok / with Cursor», then the browser opens and the
+    user signs in. A saved API key goes away (a session sign-in is the choice now)."""
     b = binary()
     if not b:
         raise RuntimeError("Grok ещё не установлен")
+    KEY_FILE.unlink(missing_ok=True)
     _st["v"] = None
     run_in_terminal(f'"{b}" login' if IS_WIN else f"{b} login")
 

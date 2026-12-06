@@ -103,6 +103,22 @@ def login() -> None:
     run_in_terminal(f'"{b}" login' if IS_WIN else f"{b} login")
 
 
+def set_api_key(key: str) -> None:
+    """Sign in with the user's own OpenAI API key (pay per request): `codex login --with-api-key` reads it from stdin
+    and keeps it in ~/.codex/auth.json (Codex's own store)."""
+    key = (key or "").strip()
+    b = binary()
+    if not b:
+        raise RuntimeError("Codex ещё не установлен")
+    if not re.fullmatch(r"sk-[A-Za-z0-9_-]{20,}", key):
+        raise RuntimeError("Это не похоже на ключ OpenAI (начинается с sk-)")
+    r = subprocess.run([b, "login", "--with-api-key"], input=key, capture_output=True, text=True, timeout=60, env=_env(),
+                       creationflags=0x08000000 if IS_WIN else 0)
+    _st["v"] = None
+    if r.returncode != 0:
+        raise RuntimeError("Codex не принял ключ: " + ((r.stderr or r.stdout).strip()[-200:] or f"код {r.returncode}"))
+
+
 # ------------------------------------------------------------------ one turn
 def build_command(chat: dict) -> list[str]:
     b = binary() or "codex"
