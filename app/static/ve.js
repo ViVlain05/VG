@@ -92,27 +92,17 @@ async function micClick() {
   const b = $("mic");
   if (b.classList.contains("busy")) return;
   if (!rec) {
-    const r = await api("/api/mic/start", { web: !!navigator.mediaDevices?.getUserMedia && !!window.MediaRecorder });
+    const r = await VG.voice.start();
     if (!r.ok) { toast(r.error); return; }
-    let web = null;
-    if (r.web) {                       // Windows: the window records itself (WebView2), the backend only transcribes
-      try { web = await webRecStart(); }
-      catch (err) { toast("Нет доступа к микрофону: Параметры → Конфиденциальность → Микрофон"); return; }
-    }
-    rec = { web, t0: Date.now(), timer: setInterval(() => { G("ve-recTime").textContent = VG.fmtClock((Date.now() - rec.t0) / 1000); }, 250) };
+    rec = { t0: Date.now(), timer: setInterval(() => { G("ve-recTime").textContent = VG.fmtClock((Date.now() - rec.t0) / 1000); }, 250) };
     G("ve-recTime").textContent = "0:00";
     b.classList.add("rec"); b.title = "Остановить запись";
     return;
   }
-  const web = rec.web;
   clearInterval(rec.timer); rec = null;
   b.classList.remove("rec"); b.classList.add("busy"); b.title = "Расшифровываю…";
   try {
-    let r;
-    if (web) {
-      const blob = await webRecStop(web);
-      r = await fetch("/ve/api/mic/upload", { method: "POST", headers: { "Content-Type": blob.type || "audio/webm" }, body: blob }).then(x => x.json());
-    } else r = await api("/api/mic/stop", {});
+    const r = await VG.voice.stop();
     if (!r.ok) { toast(r.error); return; }
     const t = $("text"), cur = t.value.trim();
     t.value = (cur ? cur + " " : "") + (r.text || ""); autosize(); t.focus();
@@ -122,24 +112,7 @@ async function micClick() {
 function cancelRec() {
   if (!rec) return;
   clearInterval(rec.timer);
-  if (rec.web) webRecStop(rec.web).catch(() => {});
-  rec = null; $("mic").classList.remove("rec"); api("/api/mic/cancel", {});
-}
-async function webRecStart() {
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
-  const type = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"].find(t => window.MediaRecorder?.isTypeSupported?.(t)) || "";
-  const mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
-  const chunks = [];
-  mr.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
-  mr.start(250);
-  return { mr, stream, chunks };
-}
-function webRecStop(w) {
-  return new Promise((res) => {
-    const done = () => { w.stream.getTracks().forEach(t => t.stop()); res(new Blob(w.chunks, { type: w.mr.mimeType || "audio/webm" })); };
-    if (w.mr.state === "inactive") return done();
-    w.mr.onstop = done; w.mr.stop();
-  });
+  rec = null; $("mic").classList.remove("rec"); VG.voice.cancel();
 }
 
 /* ---------- cards ---------- */

@@ -276,8 +276,41 @@ def _dock_icon():
         print("dock icon:", exc, flush=True)
 
 
+def win_allow_mic(window) -> None:
+    """Windows: WebView2 asks (or silently refuses) the microphone for getUserMedia; VG's own page may always use it
+    (voice input, 2026-12-08). Hooks CoreWebView2.PermissionRequested on the UI thread once WebView2 is ready."""
+    def go():
+        try:
+            from System import Action
+            from Microsoft.Web.WebView2.Core import CoreWebView2PermissionKind as K, CoreWebView2PermissionState as S
+            done = []
+
+            def on_perm(sender, args):
+                if args.PermissionKind == K.Microphone:
+                    args.State = S.Allow
+
+            def hook():                     # UI thread only: WebView2 objects can't be touched from here
+                wv = getattr(getattr(window.native, "browser", None), "webview", None)
+                if not done and wv is not None and wv.CoreWebView2 is not None:
+                    wv.CoreWebView2.PermissionRequested += on_perm
+                    done.append(1)
+            for _ in range(100):
+                if window.native is not None:      # set a moment after start
+                    window.native.BeginInvoke(Action(hook))
+                time.sleep(0.2)
+                if done:
+                    print("mic grant: on", flush=True)
+                    return
+            print("mic grant: WebView2 not ready", flush=True)
+        except Exception as exc:  # noqa: BLE001
+            print("mic grant failed:", exc, flush=True)
+    threading.Thread(target=go, daemon=True, name="vg-mic-grant").start()
+
+
 def bind(window):
     _dock_icon()
+    if IS_WIN:
+        win_allow_mic(window)
     try:
         from webview.dom import DOMEventHandler
         window.dom.document.events.drop += DOMEventHandler(on_drop, True, True)

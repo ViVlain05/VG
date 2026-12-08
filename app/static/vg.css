@@ -1540,8 +1540,16 @@ body.mode-cc.cc-panel-open .ccsk { opacity:1; transform:none; pointer-events:aut
 .tcard .tst { margin-left:10px; font-size:12.5px; font-weight:400; color:var(--muted); white-space:nowrap; font-variant-numeric:tabular-nums; }
 .tcard .tst:empty { display:none; }
 .tcard.error .tst { color:#ff8a8a; }
-.tcard.ups .vtop { min-height:30px; }
-.tcard.ups:not(.open) { padding-bottom:12px !important; }
+/* same size as the request bar above: 7px padding, a 44px row, everything on one centre line */
+.tcard.ups { padding:7px 7px 7px 20px !important; border-radius:18px; }
+.tcard.ups .vtop { min-height:44px; height:44px; gap:16px; }
+.tcard.ups .vtitle { display:flex; align-items:center; gap:0; line-height:1; }
+.tcard.ups .vname { font-size:15px; }
+.tcard.ups .vsum { width:170px; gap:12px; }
+.tcard.ups .vsum .vpct { width:38px; font-size:12.5px; line-height:1; }
+.tcard.ups .tctl { margin:0; gap:4px; align-items:center; }
+.tcard.ups .tctl .ib { width:36px; height:36px; border-radius:11px; }
+.tcard.ups .tbody { padding:2px 13px 9px 0; }
 #ve-wrap { transition:opacity .28s ease, transform .32s cubic-bezier(.2,.8,.2,1), filter .28s ease; }
 #ve-wrap.ups-away { opacity:0; transform:scale(.97); filter:blur(6px); pointer-events:none; }
 .ups-scene { position:fixed; left:0; right:0; bottom:0; top:var(--ups-top, 78px); z-index:40; display:flex; flex-direction:column; gap:18px; padding:22px 28px 22px;

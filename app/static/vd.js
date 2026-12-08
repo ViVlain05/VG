@@ -69,7 +69,7 @@ async function micClick() {
   const b = $("mic");
   if (b.classList.contains("busy")) return;
   if (!rec) {
-    const r = await VG.api("/ve/api/mic/start", {});
+    const r = await VG.voice.start();
     if (!r.ok) { toast(r.error); return; }
     rec = { t0: Date.now(), timer: setInterval(() => { $("recTime").textContent = fmtClock((Date.now() - rec.t0) / 1000); }, 250) };
     $("recTime").textContent = "0:00"; b.classList.add("rec"); b.title = "Остановить запись";
@@ -78,14 +78,14 @@ async function micClick() {
   clearInterval(rec.timer); rec = null;
   b.classList.remove("rec"); b.classList.add("busy"); b.title = "Расшифровываю…";
   try {
-    const r = await VG.api("/ve/api/mic/stop", {});
+    const r = await VG.voice.stop();
     if (!r.ok) { toast(r.error); return; }
     const said = (r.text || "").trim(), u = $("url"), v = u.value.replace(/\s+$/, "");
     if (said) { u.value = v ? v + " " + said : said; ibarUpd(); }
     u.focus(); u.selectionStart = u.selectionEnd = u.value.length;    // sent only by Enter / the send button
   } finally { b.classList.remove("busy"); b.title = "Надиктовать задачу (текст встанет в строку, отправка — Enter)"; }
 }
-function cancelRec() { if (!rec) return; clearInterval(rec.timer); rec = null; $("mic").classList.remove("rec"); VG.api("/ve/api/mic/cancel", {}); }
+function cancelRec() { if (!rec) return; clearInterval(rec.timer); rec = null; $("mic").classList.remove("rec"); VG.voice.cancel(); }
 function taskUi() {
   const el = $("tunder");
   if (!task) { el.classList.add("hidden"); $("tok").textContent = "Готово — выбрать качество"; return; }

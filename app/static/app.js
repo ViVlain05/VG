@@ -563,6 +563,55 @@ VG.prefs = {
   },
 };
 
+/* ---------- voice input for every mode (VE, CC, VD). Mac: the VG Mic helper records, the backend transcribes.
+   Windows: the window (WebView2) records itself and uploads the audio (2026-12-08: CC / VD only had the Mac path,
+   so on Windows they always said «Голосовой ввод здесь пока не работает»). ---------- */
+VG.voice = {
+  web: null,
+  async start() {
+    const r = await VG.api("/ve/api/mic/start", { web: !!navigator.mediaDevices?.getUserMedia && !!window.MediaRecorder });
+    if (!r.ok) return r;
+    this.web = null;
+    if (r.web) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+        const type = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"].find(t => window.MediaRecorder?.isTypeSupported?.(t)) || "";
+        const mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+        const chunks = [];
+        mr.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+        mr.start(250);
+        this.web = { mr, stream, chunks };
+      } catch (err) {
+        const n = (err && err.name) || "";
+        return { ok: false, error: n === "NotFoundError" ? "Микрофон не найден — подключи его и попробуй ещё раз"
+          : n === "NotReadableError" ? "Микрофон занят другой программой"
+          : "Нет доступа к микрофону: Параметры Windows → Конфиденциальность → Микрофон → разреши классическим приложениям" };
+      }
+    }
+    return { ok: true };
+  },
+  _blob(w) {
+    return new Promise((res) => {
+      const done = () => { w.stream.getTracks().forEach(t => t.stop()); res(new Blob(w.chunks, { type: w.mr.mimeType || "audio/webm" })); };
+      if (w.mr.state === "inactive") return done();
+      w.mr.onstop = done; w.mr.stop();
+    });
+  },
+  async stop() {                    // -> {ok, text} | {ok:false, error}
+    const w = this.web; this.web = null;
+    try {
+      if (!w) return await VG.api("/ve/api/mic/stop", {});
+      const blob = await this._blob(w);
+      return await fetch("/ve/api/mic/upload", { method: "POST", headers: { "Content-Type": blob.type || "audio/webm" }, body: blob }).then(x => x.json());
+    } catch (e) { return { ok: false, error: "Не получилось расшифровать: " + (e.message || e) }; }
+  },
+  cancel() {
+    const w = this.web; this.web = null;
+    if (w) this._blob(w).catch(() => {});
+    VG.api("/ve/api/mic/cancel", {}).catch(() => {});
+  },
+};
+
 /* ---------- red bar: the VPN of Claude Code on the home PC is down (Claude Code is stopped by the kill switch) ---------- */
 VG.ccvpn = {
   el: null, wait: null,

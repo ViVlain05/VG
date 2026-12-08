@@ -1102,7 +1102,7 @@ async function micClick() {
   const b = $("mic");
   if (b.classList.contains("busy")) return;
   if (!rec) {
-    const r = await veApi("/api/mic/start", {});
+    const r = await VG.voice.start();
     if (!r.ok) { toast(r.error); return; }
     rec = { t0: Date.now(), timer: setInterval(() => { $("recTime").textContent = VG.fmtClock((Date.now() - rec.t0) / 1000); }, 250) };
     $("recTime").textContent = "0:00"; b.classList.add("rec"); b.title = "Остановить запись";
@@ -1111,13 +1111,13 @@ async function micClick() {
   clearInterval(rec.timer); rec = null;
   b.classList.remove("rec"); b.classList.add("busy"); b.title = "Расшифровываю…";
   try {
-    const r = await veApi("/api/mic/stop", {});
+    const r = await VG.voice.stop();
     if (!r.ok) { toast(r.error); return; }
     const t = $("text"), c0 = t.value.trim();
     t.value = (c0 ? c0 + " " : "") + (r.text || ""); autosize(); t.focus();
   } finally { b.classList.remove("busy"); b.title = "Наговорить голосом"; }
 }
-function cancelRec() { if (!rec) return; clearInterval(rec.timer); rec = null; $("mic").classList.remove("rec"); veApi("/api/mic/cancel", {}); }
+function cancelRec() { if (!rec) return; clearInterval(rec.timer); rec = null; $("mic").classList.remove("rec"); VG.voice.cancel(); }
 
 let pickedDefault = false;
 async function load() {
