@@ -35,6 +35,13 @@ def create_app() -> Flask:
     app.register_blueprint(devices.bp)
     app.register_blueprint(perms.bp)
     app.register_blueprint(hub.bp)
+    from . import bridge              # Claude on the server, hands on this computer
+    app.register_blueprint(bridge.bp)
+    from . import sync                # the working folder: a folder here mirrors ~/sync on the server
+    app.register_blueprint(sync.bp)
+    if sync.cfg().get("on"):
+        sync.start()
+        sync.kick()
     from . import chats_io            # chats from ChatGPT / Grok / Claude: import, export, reading the sites
     app.register_blueprint(chats_io.blueprint())
     chats_io.start()

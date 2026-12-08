@@ -39,7 +39,7 @@ def state(dev: str, mode: str, health: dict | None = None) -> dict:
     if dev == "mac":
         if mode == "cc":
             from . import setup
-            return {"ok": bool(setup.owner()), "free": True, "note": "Claude Code в Windows на этом Mac"}
+            return {"ok": bool(setup.owner()), "free": True, "note": "Windows на этом Mac · VPN внутри виртуалки"}
         if mode == "img":
             from . import img
             inst = img.installed()
@@ -54,8 +54,8 @@ def state(dev: str, mode: str, health: dict | None = None) -> dict:
             if not cc_.get("installed"):
                 return {"ok": False, "free": False, "note": "Claude Code не установлен"}
             if not cc_.get("ok"):
-                return {"ok": False, "free": False, "note": "VPN выключен"}
-            return {"ok": True, "free": not cc_.get("claude"), "note": "Claude Code на компе"}
+                return {"ok": False, "free": False, "note": "VPN поднимается — сообщение подождёт"}
+            return {"ok": True, "free": not cc_.get("claude"), "note": "домашний комп · свой VPN"}
         if mode == "img":
             busy = h.get("busy") or ("считает задачу" if h.get("ours") or h.get("queue") else "")
             return {"ok": True, "free": not busy, "note": busy or "свободен · RTX 3070 Ti"}

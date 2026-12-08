@@ -41,6 +41,7 @@ class H(BaseHTTPRequestHandler):
             return
         if self.path == "/hub/me":
             return self._j(200, {"name": "Neo", "storage": {"used": 2 << 30, "quota": 10 << 30}, "budget": {"spent": 2.5, "limit": 10},
+                                 "five": {"spent": 6.0, "limit": 30, "resets": time.time() + 3600},
                                  "limits": {"five_hour": {"pct": 30, "resets": time.time() + 3600}, "seven_day": {"pct": 40, "resets": time.time() + 86400}}})
         if self.path == "/hub/projects":
             return self._j(200, {"projects": [{"name": n, "bytes": 1} for n in SEEN["projects"]]})
@@ -138,7 +139,7 @@ def test_projects_and_turn():
 def test_bars():
     hub.me(0)
     L = C.get("/cc/api/state").get_json()["limits"]
-    assert L["storage"]["pct"] == 20.0 and L["five_hour"]["pct"] == 30
+    assert L["storage"]["pct"] == 20.0 and L["five_hour"]["pct"] == 20.0 and L["five_hour"]["share"] == 30   # own 6 of its 30 %
     assert L["seven_day"]["pct"] == 25.0 and L["seven_day"]["share"] == 10           # 2.5 of its 10 %
     js = (T.ROOT / "app" / "static" / "cc.js").read_text()
     assert '["storage", "Сервер"]' in js

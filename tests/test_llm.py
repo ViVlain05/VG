@@ -17,7 +17,11 @@ ve_guard.GUEST_EVERY = 1e9
 ve_guard.ve_llm.notify = lambda *a, **k: None     # no real macOS notifications from tests
 ve_guard.STATE = Path(tempfile.mkdtemp(prefix="vgguard")) / "vpn_guard.json"
 
-REAL = {k: getattr(ve_llm, k) for k in ("guest", "public_country", "vm_state", "guest_country", "_run", "notify", "vpn_services")}
+REAL = {k: getattr(ve_llm, k) for k in ("guest", "public_country", "vm_state", "vm_pick", "guest_country", "_run", "notify",
+                                        "vpn_services")}
+
+
+REAL_PRLCTL = ve_llm.prlctl
 
 
 def restore():
@@ -27,11 +31,13 @@ def restore():
     ve_llm.set_allowed(ve_llm.DEFAULT_COUNTRIES)
 
 
-def fake_env(mac="CA", guest_c="CA", state="running"):
-    """No network, no prlctl: countries and VM state are what the test says."""
+def fake_env(mac="CA", guest_c="CA", state="running", where="mac"):
+    """No network, no prlctl: countries and VM state are what the test says. where: where the VPN lives."""
+    ve_llm.set_where(where)
     ve_llm.public_country = lambda force=False: mac
     ve_llm.vm_state = lambda name: state
-    ve_llm.guest_country = lambda name: guest_c
+    ve_llm.vm_pick = lambda name=None: {"name": "VM", "state": state}
+    ve_llm.guest_country = lambda name, force=True: guest_c
     ve_llm.notify = lambda *a, **k: None
 
 SCUTIL = '''Available network connection services in the current set (*=enabled):
@@ -165,7 +171,7 @@ def test_cut_waits_without_touching_vm():
     try:
         fake_env(mac="NL", state="stopped")
         ve.prompt_ready = lambda kind=None: True
-        ve.cut_backend = lambda force=False, probe_guest=False: {
+        ve.cut_backend = lambda force=False, probe_guest=False, where=None: {
             "backend": "claude", "vpn": {"ok": True, "country": "CA"},   # stale cached "ok" must not be trusted
             "vm": {"name": "VM", "state": "stopped"}, "claude": None, "codex": {"logged_in": False}}
         ve_llm.vm_start = lambda *a, **k: started.append(a)
@@ -245,10 +251,56 @@ def test_cut_skill():
     print("cut skill ok")
 
 
+def test_vm_gate():
+    """2026-12-08: the VPN is inside Windows. The Mac may exit anywhere; Windows' own country decides; plain commands in
+    the guest are not gated; waking Windows is not gated; claude never launches unless Windows exits via CA/US."""
+    launched = []
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            ve_llm.STAGE = Path(td) / ".vg_llm"
+            ve_llm.STAGE.mkdir()
+            for g in ("RU", None):
+                ve_llm.forget()
+                fake_env(mac="RU", guest_c=g, where="vm")
+                ve_llm.guest = lambda name, args, timeout: (launched.append(args), (0, ""))[1]
+                ve_llm._cache["claude:VM"] = (9e18, {"ok": True, "path": "claude", "cred": True, "home": r"\\Mac\Home"})
+                try:
+                    ve_llm.claude_ask("VM", "x", timeout=5)
+                    raise AssertionError("claude ran with Windows not CA/US")
+                except ve_llm.VpnBlocked as e:
+                    assert e.where == "Windows" and e.country == g
+            assert launched == [], launched
+            ve_llm.forget()
+            fake_env(mac="RU", guest_c="US", where="vm")                 # Mac in RU, Windows' VPN in the US: fine
+
+            def ok_guest(name, args, timeout):
+                cid = args[-1].split("\\")[-2]
+                (ve_llm.STAGE / cid / "out.json").write_text(json.dumps({"type": "result", "is_error": False, "result": "да"}))
+                launched.append(args)
+                return 0, ""
+            ve_llm.guest = ok_guest
+            ve_llm._cache["claude:VM"] = (9e18, {"ok": True, "path": "claude", "cred": True, "home": r"\\Mac\Home"})
+            assert ve_llm.claude_ask("VM", "x", timeout=5) == "да" and len(launched) == 1
+            calls = []
+            ve_llm._run = lambda cmd, timeout, stdin=None: (calls.append(cmd), (0, "VG_OK"))[1]
+            ve_llm.prlctl = lambda: "/usr/local/bin/prlctl"
+            REAL["guest"]("VM", ["cmd", "/c", "echo VG_OK"], 5)            # not gated: no VpnBlocked
+            fake_env(mac="RU", guest_c=None, state="suspended", where="vm")
+            assert ve_llm.vm_start("VM", None) == "resuming"               # waking Windows starts no Claude
+            assert len(calls) == 2, calls
+            st = ve_llm.vpn_status()
+            assert st["where"] == "vm" and st["vpn"] == "в виртуалке" and st["ok"] is False
+    finally:
+        ve_llm.prlctl = REAL_PRLCTL
+        restore()
+    print("vm gate ok")
+
+
 if __name__ == "__main__":
     test_vpn()
     test_claude_roundtrip()
     test_country_gate()
+    test_vm_gate()
     test_cut_waits_without_touching_vm()
     test_cut_xml()
     test_cut_skill()

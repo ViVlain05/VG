@@ -1,7 +1,10 @@
 """LLM backends for VE: Claude Code inside the Parallels Windows VM (default), Codex on the Mac (secondary).
 
-Claude Code does not work from Dmitry's region, so it runs in his Windows 11 VM and must go out through his
-Canadian VPN (OpenVPN DedicatedVPN). THE COUNTRY GATE IS HARD (ban risk):
+Claude Code does not work from Dmitry's region, so it runs in his Windows 11 VM and must go out through a CA/US VPN.
+Since 2026-12-08 (Dima) the VPN runs INSIDE Windows ("vm" mode, default): the gate is the VM's own exit country,
+checked from inside Windows right before every claude launch; the Mac's country no longer matters, and plain commands
+in the guest (country probe, file checks) are not gated. The old "mac" mode (setting vpn_where) is described below.
+THE COUNTRY GATE IS HARD (ban risk):
   * nothing here starts/resumes the VM or runs anything in the guest (prlctl exec) unless the Mac's public IP is in
     the allowed countries (default CA or US) - see gate()/guest()/vm_start();
   * right before every claude call the Mac country is re-checked without cache AND the guest's own exit country is
@@ -161,18 +164,60 @@ class VpnBlocked(RuntimeError):
         super().__init__(f"{where}: страна {country or '?'} не из {'/'.join(_allowed)} — ничего не запускаю")
 
 
-def gate(force: bool = False) -> tuple[bool, str | None]:
-    """Mac public IP country in the allowed list? Unknown counts as NO (fail closed)."""
+# Where the VPN that Claude goes out through lives (Dima, 2026-12-08): "vm" = inside the Windows VM (the VM's own exit
+# country is what is checked; the Mac's country does not matter), "mac" = the old way (the Mac's VPN, the VM behind it).
+WHERES = ("vm", "mac")
+_where = "vm"
+
+
+def where_from(settings: dict | None) -> str:
+    v = (settings or {}).get("vpn_where")
+    return v if v in WHERES else _where
+
+
+def set_where(w: str) -> str:
+    global _where
+    if w in WHERES:
+        _where = w
+    return _where
+
+
+def where() -> str:
+    return _where
+
+
+def gate(force: bool = False, vm: str | None = None) -> tuple[bool, str | None]:
+    """Exit country in the allowed list? Unknown counts as NO (fail closed).
+    vm mode: the Windows VM's own exit country (VM not running = no); mac mode: the Mac's public IP."""
+    if _where == "vm" and not IS_WIN:
+        if not vm:
+            v = vm_pick()
+            if not v or v.get("state") != "running":
+                return False, None
+            vm = v["name"]
+        c = guest_country(vm, force)
+        return (c is not None and c in _allowed), c
     c = public_country(force)
     return (c is not None and c in _allowed), c
 
 
 def vpn_status(allowed_: tuple[str, ...] | None = None, force: bool = False) -> dict:
     a = tuple(allowed_ or _allowed)
+    if _where == "vm" and not IS_WIN:            # the VPN is inside Windows: ask Windows (only when it runs)
+        v = vm_pick() if prlctl() else None
+        c = None
+        if v and v.get("state") == "running":
+            if force:
+                c = guest_country(v["name"], True)
+            else:
+                hit = _cache.get("gc:" + v["name"])
+                c = hit[1] if hit and time.time() - hit[0] < 300 else None
+        return {"country": c, "ok": c is not None and c in a, "allowed": list(a), "word": vpn_word(a),
+                "vpn": "в виртуалке", "where": "vm"}
     c = public_country(force)
     on = [v for v in vpn_services() if v["state"] == "Connected"]
     return {"country": c, "ok": c is not None and c in a, "allowed": list(a), "word": vpn_word(a),
-            "vpn": ", ".join(_vpn_label(v) for v in on)}
+            "vpn": ", ".join(_vpn_label(v) for v in on), "where": "mac"}
 
 
 def _vpn_label(v: dict) -> str:
@@ -229,10 +274,13 @@ def vm_state(name: str) -> str:
 
 
 def guest(name: str, args: list[str], timeout: float) -> tuple[int, str]:
-    """Anything inside Windows. Refused (VpnBlocked) unless the Mac exits through an allowed country."""
-    ok, c = gate()
-    if not ok:
-        raise VpnBlocked("Windows", c)
+    """Anything inside Windows. mac mode: refused (VpnBlocked) unless the Mac exits through an allowed country.
+    vm mode: the VPN is inside Windows, so plain commands (its country probe, file checks) run freely; claude itself
+    is launched only after preflight()/gate() passed on the VM's own exit country."""
+    if _where != "vm":
+        ok, c = gate()
+        if not ok:
+            raise VpnBlocked("Windows", c)
     p = prlctl()
     if not p:
         return 127, "prlctl не найден"
@@ -267,18 +315,37 @@ foreach ($u in 'https://api.country.is/', 'https://ipinfo.io/country', 'https://
 """
 
 
-def guest_country(name: str) -> str | None:
-    """The guest's own exit country (a couple of tiny HTTPS GETs from Windows). Gated like everything in the guest."""
+def guest_country(name: str, force: bool = True) -> str | None:
+    """The guest's own exit country (a couple of tiny HTTPS GETs from Windows). force=False: an answer from the last
+    15 s will do (a refusal or no answer is never reused)."""
+    if not force:
+        hit = _cache.get("gc:" + name)
+        if hit and time.time() - hit[0] < 15 and hit[1]:
+            return hit[1]
     for _ in range(2):                            # the guest can be slow/busy (renders); one retry
         rc, out = guest_ps(name, GUEST_COUNTRY, 75)
         m = re.search(r"VG_COUNTRY=([A-Z]{2})", out)
         if m:
+            with _lock:
+                _cache["gc:" + name] = (time.time(), m.group(1))
             return m.group(1)
+    with _lock:
+        _cache["gc:" + name] = (time.time(), None)
     return None
 
 
 def preflight(name: str) -> None:
-    """Right before claude: Mac country (no cache) and the guest's country must both be allowed. Else VpnBlocked."""
+    """Right before claude. vm mode: Windows runs and its own exit country (no cache) is allowed.
+    mac mode: the Mac country (no cache) and the guest's country must both be allowed. Else VpnBlocked."""
+    if _where == "vm" and not IS_WIN:
+        if vm_state(name) != "running":
+            raise LlmError(f"Windows не запущена ({vm_state(name)})")
+        from . import ve_guard
+        ve_guard.ensure_net(name)                 # a net0 cut left by the old (mac-mode) kill-switch
+        g = guest_country(name)
+        if g is None or g not in _allowed:
+            raise VpnBlocked("Windows", g)
+        return
     ok, c = gate(force=True)
     if not ok:
         raise VpnBlocked("Mac", c)
@@ -296,8 +363,9 @@ def preflight(name: str) -> None:
 
 def vm_start(name: str, home: str | None) -> str:
     """Wake the VM. Suspended/paused -> resume (silent). Stopped -> start through the Parallels window, because a
-    cold start of this VM always asks about TPM and only a person can answer «Start anyway»."""
-    ok, c = gate(force=True)
+    cold start of this VM always asks about TPM and only a person can answer «Start anyway».
+    vm mode: waking Windows starts no Claude (its VPN is inside), so no gate here; claude still waits for preflight."""
+    ok, c = (True, None) if _where == "vm" else gate(force=True)
     if not ok:
         log("[ve] vm_start refused: country", c)
         return "blocked"
@@ -404,9 +472,9 @@ def claude_ask(name: str, prompt: str, timeout: float = 1800, tag: str = "call",
            f'echo %ERRORLEVEL% > "{g}\\rc.txt"\r\n')
     (d / "run.cmd").write_bytes(bat.encode("utf-8"))
     try:
-        ok, c = gate(force=True)                  # last look right before launching
+        ok, c = gate(force=True, vm=name)         # last look right before launching
         if not ok:
-            raise VpnBlocked("Mac", c)
+            raise VpnBlocked("Windows" if _where == "vm" else "Mac", c)
         from . import ve_guard
         t0 = time.time()
         with ve_guard.hold(f"ve:{cid}", name):   # kill-switch watches the exit IP for the whole run
@@ -453,6 +521,7 @@ def backend_status(settings: dict, codex: dict, force: bool = False, probe_guest
     """What can cut right now. Cheap by default; the guest probe is cached for 10 minutes."""
     want = settings.get("llm") or "auto"
     set_allowed(allowed_from(settings))
+    set_where(where_from(settings))
     if IS_WIN:
         # VG runs on Windows itself: no Parallels VM, no VPN gate (nothing to protect) — the cut goes through Codex
         return {"choice": want, "vm": None, "claude": None, "codex": codex, "backend": "codex", "vm_unavailable": True,
@@ -461,7 +530,7 @@ def backend_status(settings: dict, codex: dict, force: bool = False, probe_guest
     out = {"choice": want, "vm": None, "claude": None, "vpn": vpn_status(None, force), "codex": codex}
     if vm:
         out["vm"] = {"name": vm["name"], "state": vm["state"], "os": vm.get("os"), "tools": vm.get("tools")}
-        if vm["state"] == "running" and probe_guest and out["vpn"]["ok"]:
+        if vm["state"] == "running" and probe_guest and (out["vpn"]["ok"] or _where == "vm"):
             out["claude"] = probe_claude(vm["name"], force)
         else:
             hit = _cache.get("claude:" + vm["name"])

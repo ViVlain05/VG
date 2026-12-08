@@ -45,6 +45,8 @@ INERT = IS_WIN
 STATE = SUP / "vpn_guard.json"
 IP_EVERY, IP_TIMEOUT, LOCAL_EVERY, GUEST_EVERY = 1.5, 1.5, 0.5, 20.0
 UNKNOWN_TRIP = 2                  # all IP services silent this many times in a row -> trip
+GUEST_EVERY_VM = 5.0              # vm mode (VPN inside Windows): how often Windows' own exit country is asked
+VM_UNKNOWN_TRIP = 4               # vm mode: Windows gave no country this many checks in a row -> trip
 CA_STREAK = 3                     # allowed answers in a row before recovery starts
 IP_URLS = ("https://api.country.is/", "https://ipinfo.io/country", "https://ifconfig.co/country-iso")
 # the frequent check asks only "what is my IP" (high-limit endpoints); the country is looked up only when it changes
@@ -271,7 +273,13 @@ def trip(reason: str, vm: str | None = None) -> dict:
         t0 = time.time()
         _save(tripped=True, restored=False, ts=t0, reason=reason, vm=vm, net_cut=False, suspended=False, steps=[])
     steps = []
-    if vm:
+    if vm and _vm_mode():
+        # the VPN lives inside Windows: cutting net0 or suspending would keep it from ever coming back. Kill VG's own
+        # claude runs (nothing of ours talks to Anthropic any more); new ones wait for preflight on the VM's country.
+        rc, out = _prl(["exec", vm, "--current-user", "powershell", "-NoProfile", "-NonInteractive",
+                        "-EncodedCommand", _enc(KILL_PS)], 8)
+        steps.append("kill " + (re.search(r"VG_KILLED=\d+", out or "") or [f"rc={rc}"])[0])
+    elif vm:
         rc, out = _prl(["set", vm, "--device-set", "net0", "--disconnect"], 6)        # 1. no more packets from Windows
         steps.append(f"net0 off rc={rc}")
         _save(net_cut=rc == 0)
@@ -300,6 +308,21 @@ def restore() -> bool:
         return False
     s = _load()
     vm = s.get("vm")
+    if _vm_mode():
+        vm = vm or (ve_llm.vm_pick() or {}).get("name")
+        if not vm or ve_llm.vm_state(vm) != "running":
+            return False
+        if s.get("net_cut"):                              # left by the old mac-mode trip
+            _prl(["set", vm, "--device-set", "net0", "--connect"], 10)
+            time.sleep(2)
+        g = ve_llm.guest_country(vm)
+        if g not in ve_llm.allowed():
+            return False
+        ve_llm.calm("vpn-back")
+        ve_llm.notify("vpn-back", f"VPN {'/'.join(ve_llm.allowed())} в виртуалке снова есть — можно «Продолжить» в VG")
+        _save(tripped=False, restored=True, restored_ts=time.time(), net_cut=False, suspended=False)
+        log("[guard] restored (vm mode), guest", g)
+        return True
     ok, c = ve_llm.gate(force=True)
     if not ok or not vm:
         return False
@@ -340,7 +363,7 @@ def ensure_net(vm: str) -> None:
     if INERT:
         return
     s = _load()
-    if s.get("net_cut") and s.get("vm") == vm and ve_llm.gate(force=True)[0]:
+    if s.get("net_cut") and s.get("vm") == vm and (_vm_mode() or ve_llm.gate(force=True)[0]):
         _prl(["set", vm, "--device-set", "net0", "--connect"], 10)
         _save(net_cut=False)
 
@@ -364,7 +387,59 @@ def _route_monitor(stop: threading.Event, kicks: list) -> None:
         p.kill()
 
 
+def _vm_mode() -> bool:
+    return ve_llm.where() == "vm"
+
+
+def _loop_vm() -> None:
+    """vm mode: the only signal is Windows' own exit country (the Mac's network is not Claude's way out)."""
+    unknown, streak = 0, 0
+    log("[guard] watching the VM's exit country")
+    try:
+        while True:
+            _wake.wait(GUEST_EVERY_VM)
+            _wake.clear()
+            if not _vm_mode():
+                return
+            s = _load()
+            vm = _vm["name"] or s.get("vm") or (ve_llm.vm_pick() or {}).get("name")
+            if s.get("tripped") and not s.get("restored"):
+                try:
+                    g = ve_llm.guest_country(vm) if vm and ve_llm.vm_state(vm) == "running" else None
+                except Exception:  # noqa: BLE001
+                    g = None
+                streak = streak + 1 if g in ve_llm.allowed() else 0
+                if streak >= 2:
+                    streak = 0
+                    try:
+                        restore()
+                    except Exception as e:  # noqa: BLE001
+                        log("[guard] restore failed:", e)
+                continue
+            if not _active():
+                return
+            try:
+                g = ve_llm.guest_country(vm) if vm else None
+            except Exception as e:  # noqa: BLE001
+                log("[guard] guest check:", e)
+                g = None
+            if not _active():
+                return
+            if g and g not in ve_llm.allowed():
+                trip(f"Windows выходит через {g}", vm)
+                unknown = 0
+                continue
+            unknown = unknown + 1 if not g else 0
+            if unknown >= VM_UNKNOWN_TRIP:              # Windows silent ~half a minute: fail closed
+                trip("страна Windows неизвестна (нет ответа)", vm)
+                unknown = 0
+    finally:
+        log("[guard] stopped")
+
+
 def _loop() -> None:
+    if _vm_mode():
+        return _loop_vm()
     stop = threading.Event()
     kicks: list = []
     threading.Thread(target=_route_monitor, args=(stop, kicks), name="vpn-guard-route", daemon=True).start()

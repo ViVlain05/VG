@@ -176,8 +176,10 @@ def test_progress_question_tokens():
     assert lim["five_hour"] == {"pct": 34.0, "resets": fut} and lim["seven_day"]["pct"] == 62.0
     cc.apply_event(chat, run, {"type": "rate_limit_event", "rate_limit_info": {"utilization": 0.8, "rateLimitType": "five_hour", "resetsAt": fut}})
     assert C.get("/cc/api/state").get_json()["limits"]["five_hour"]["pct"] == 80.0      # older flat form
-    cc.note_limits({"unifiedWindows": {"seven_day": {"utilization": 0.5, "resetsAt": 1}}})  # reset passed -> dropped
-    assert "seven_day" not in cc.limits_now() and "five_hour" in cc.limits_now()
+    cc.note_limits({"unifiedWindows": {"seven_day": {"utilization": 0.5, "resetsAt": 1}}})  # reset passed -> 0 %, kept
+    assert cc.limits_now()["seven_day"] == {"pct": 0.0, "resets": None} and cc.limits_now()["five_hour"]["pct"] == 80.0
+    cc.remember_limits({"five_hour": {"pct": 12.5, "resets": fut}, "junk": 1})               # exact numbers from the hub
+    assert cc.limits_now()["five_hour"] == {"pct": 12.5, "resets": fut}
     assert cc._short_action("Создать графику и титры") == "Создаёт графику"
     assert cc._short_action("Хорошо, спасибо, создаю графику") == "Создаёт графику"
     assert cc._short_action("Нарезаю рилсы по таймкодам") == "Нарезает рилсы"
@@ -246,10 +248,10 @@ def test_archive_delete_sessions():
     saved = (ve_llm.gate, ve_llm.vm_pick, ve_llm.guest_ps)
     try:
         ve_llm.guest_ps = lambda vm, script, t=40: (calls.append(script), (0, "VG_SESSION delete 1"))[1]
-        ve_llm.gate = lambda force=False: (False, "NL")
+        ve_llm.gate = lambda force=False, vm=None: (False, "NL")
         ve_llm.vm_pick = lambda name=None: {"name": "Windows 11", "state": "running"}
         assert cc.apply_ops() == 0 and calls == []
-        ve_llm.gate = lambda force=False: (True, "CA")
+        ve_llm.gate = lambda force=False, vm=None: (True, "CA")
         ve_llm.vm_pick = lambda name=None: {"name": "Windows 11", "state": "suspended"}
         assert cc.apply_ops() == 0 and calls == []
         ve_llm.vm_pick = lambda name=None: {"name": "Windows 11", "state": "running"}
@@ -360,7 +362,7 @@ def test_vpn_interrupt_continue():
     ve_llm.vm_pick = lambda name=None: {"name": "Windows 11", "state": "running"}
     ve_llm.preflight = lambda name: None
     ve_llm.probe_claude = lambda name, force=False: {"ok": True, "path": "claude", "home": r"\\Mac\Home"}
-    ve_llm.gate = lambda force=False: (True, "CA")
+    ve_llm.gate = lambda force=False, vm=None: (True, "CA")
 
     def guest(name, args, timeout):
         ve_guard.trip("тест", name)           # VPN dropped mid-turn (prlctl faked above)
@@ -522,11 +524,18 @@ def test_pc_engine():
     assert cc._chat(cc.load(), cid)["status"] == "interrupted"
     pc_remote.health = lambda max_age=10.0: {"online": False}
     C.post("/cc/api/send", json={"chat": cid, "text": "ещё"})
-    try:
-        cc.run_turn_pc(cid)
-        raise AssertionError("no error")
-    except cc.PcError as e:
-        assert "не в сети" in str(e)
+    assert cc.run_turn_pc(cid) == ""                     # 2026-12-08: parked, not an error
+    c = cc._chat(cc.load(), cid)
+    assert c["status"] == "waiting_backend" and c["wait"] == "pc_vpn" and "не в сети" in c["status_text"] and c["pending"]
+    kicks = []
+    pc_remote.cc_reconnect = lambda: kicks.append(1) or "k1"
+    pc_remote.health = lambda max_age=10.0: {"online": True, "cc": {"installed": True, "ok": False}}
+    cc._pc_kick["t"] = 0.0
+    assert cc.run_turn_pc(cid) == "" and kicks == [1]    # VPN down: the PC is asked to reconnect, message waits
+    assert "Жду VPN на компе" in cc._chat(cc.load(), cid)["status_text"]
+    assert cc._wait_ready("pc_vpn") is False
+    pc_remote.health = lambda max_age=10.0: {"online": True, "cc": {"installed": True, "ok": True}}
+    assert cc._wait_ready("pc_vpn") is True               # the wait loop would send it now
     print("pc engine ok")
 
 

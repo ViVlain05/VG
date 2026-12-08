@@ -101,6 +101,7 @@ function renderVideo(d) {
   $("qtitle").textContent = d.title; $("btitle").textContent = d.title;
   $("qsub").textContent = [SITE[d.site] || d.site, d.uploader, d.duration ? fmtClock(d.duration) : ""].filter(Boolean).join(" · ");
   renderOptions();
+  $("cover").classList.toggle("hidden", !(d.thumb || /youtube/i.test(d.site || "")));
   $("search").classList.add("leave");
   setTimeout(() => {
     $("search").classList.add("hidden");
@@ -505,6 +506,16 @@ function init() {
   $("bNew").onclick = () => showSearch(""); $("bAgain").onclick = () => showSearch("");
   $("bReveal").onclick = () => api("/api/open-folder", {});
   $("bRetryAll").onclick = bRetryAll;
+  $("cover").onclick = async () => {            // the video's cover (YouTube: maxres JPEG) -> Загрузки/VidLoad
+    const b = $("cover"), sp = b.querySelector("span");
+    if (b.disabled || !token) return;
+    b.disabled = true; sp.textContent = "Скачиваю обложку…";
+    const r = await api("/api/cover", { token }).catch(e => ({ ok: false, error: String(e) }));
+    b.disabled = false; sp.textContent = "Скачать обложку";
+    if (!r.ok) { VG.toast(r.error || "Не получилось"); return; }
+    VG.toast("Обложка сохранена: " + r.name);
+    refreshFoot();
+  };
   $("mic").onclick = micClick;
   ibarUpd = VG.ibar($("form"), $("url"));
   $("newLink").onclick = () => showSearch("");

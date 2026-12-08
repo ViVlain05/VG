@@ -210,7 +210,25 @@ const W = {
     $("su-all").textContent = left.length ? `Скачать всё · ${gb(size)}` : "Всё на месте";
     $("su-all").disabled = !left.length || busy;
     $("su-get-next").textContent = busy ? "Продолжить, докачается само" : "Продолжить";
-    $("su-parts").innerHTML = r.parts.map(x => {
+    // Windows flicker (2026-12-07): rebuilding the list every 1.5 s blanked the WebView for a frame. Same rows and
+    // states -> only the % and bars move; the list is rebuilt only when something really changed.
+    const hub = this.chosen.has("cc") ? await api("/api/hub").catch(() => ({})) : null;
+    if (!$("su-parts")) return;
+    const sig = r.parts.map(x => [x.key, x.installed, x.soon, x.state, x.state === "running" ? x.msg : "", x.error].join(":")).join("|")
+      + (hub ? `|hub:${!!hub.connected}:${hub.name || ""}` : "");
+    const box = $("su-parts");
+    if (sig === this.partsSig && box.querySelector(".su-part")) {
+      r.parts.forEach(x => {
+        const row = box.querySelector(`[data-row="${x.key}"]`);
+        if (!row) return;
+        const pc = row.querySelector(".su-pc"), bar = row.querySelector(".su-bar > i");
+        if (pc && x.state === "running") pc.textContent = x.pct + "%";
+        if (bar) bar.style.width = x.pct + "%";
+      });
+      return;
+    }
+    this.partsSig = sig;
+    const html = r.parts.map(x => {
       const st = x.installed ? "done" : x.soon ? "soon" : x.state;
       const right = st === "done" ? `<span class="su-okb">${ICON.ok}</span>`
         : st === "soon" ? `<span class="su-soon">в следующем обновлении</span>`
@@ -219,10 +237,12 @@ const W = {
       const bar = st === "running" ? `<i class="su-bar"><i style="width:${x.pct}%"></i></i>` : "";
       const sub = st === "error" ? `<em>${esc(x.error || "ошибка")}</em>` : st === "running" && x.msg ? esc(x.msg) : esc(x.sub);
       const codex = (x.key === "codex" || x.key === "grok") && x.installed ? `<button class="su-mini" data-login="${x.key}">Войти</button>` : "";
-      return `<div class="su-part st-${st}"><span class="su-tx"><b>${esc(x.title)}</b><small>${sub}</small>${bar}</span>
+      return `<div class="su-part st-${st}" data-row="${esc(x.key)}"><span class="su-tx"><b>${esc(x.title)}</b><small>${sub}</small>${bar}</span>
         <span class="su-size">${gb(x.bytes)}</span>${codex}${right}</div>`;
-    }).join("") + (this.chosen.has("cc") ? await this.ccRow() : "")
+    }).join("") + (hub ? this.ccRow(hub) : "")
       || `<div class="su-wait">Для этих режимов ничего качать не нужно</div>`;
+    if (!$("su-parts")) return;
+    $("su-parts").innerHTML = html;
     $("su-parts").querySelector("[data-pair]")?.addEventListener("click", () => VG.hub.openPair());
     $("su-parts").querySelectorAll("[data-k]").forEach(b => b.onclick = () => this.install([b.dataset.k]));
     $("su-parts").querySelectorAll("[data-login]").forEach(b => b.onclick = async () => {
@@ -232,8 +252,7 @@ const W = {
     });
   },
   /* Claude Code runs on a server: nothing to download, the row pairs this Mac by the owner's code */
-  async ccRow() {
-    const h = await api("/api/hub").catch(() => ({}));
+  ccRow(h) {
     const right = h && h.connected ? `<span class="su-okb">${ICON.ok}</span>` : `<button class="su-mini" data-pair>Ввести код</button>`;
     const sub = h && h.connected ? `подключено · ${esc(h.name || "")}` : "работает на сервере · попроси код у владельца сервера";
     return `<div class="su-part st-${h && h.connected ? "done" : "idle"}"><span class="su-tx"><b>Claude Code</b><small>${sub}</small></span>
@@ -268,4 +287,56 @@ document.addEventListener("click", (e) => {
 });
 VG.setup = W;
 if (document.documentElement.classList.contains("su-boot")) W.open();
+
+/* Top-bar download ring (Dima, 2026-12-07): while models still download after the wizard, a ring next to the top
+   right shows the total; a click lists each download. Disappears by itself when everything is on disk. */
+const DL = {
+  t: 0, open: false, seen: "", dismissed: new Set(),
+  async tick() {
+    clearTimeout(this.t);
+    const gen = this.gen = (this.gen || 0) + 1;          // one loop only, however often tick() is poked
+    let r = null;
+    if (!document.hidden && !document.documentElement.classList.contains("su-boot")) r = await api("/api/setup/jobs").catch(() => null);
+    if (gen !== this.gen) return;
+    const jobs = (r && r.ok ? r.jobs : []).filter(j => !(j.state === "error" && this.dismissed.has(j.key + j.error)));
+    const active = jobs.some(j => j.state !== "error");
+    this.jobs = jobs;
+    const btn = $("dlBtn");
+    if (btn) {
+      btn.classList.toggle("hidden", !jobs.length);
+      const run = jobs.filter(j => j.state !== "error");
+      const pct = run.length ? run.reduce((a, j) => a + (j.pct || 0), 0) / run.length : 0;
+      $("dlArc").style.strokeDashoffset = String(59.7 * (1 - pct / 100));
+      btn.title = active ? `Загрузка моделей · ${Math.round(pct)}%` : "Загрузка не удалась";
+      if (!jobs.length) this.show(false);
+      if (this.open) this.render(jobs);
+    }
+    this.t = setTimeout(() => this.tick(), active || this.open ? 2000 : 15000);
+  },
+  render(jobs) {
+    const html = jobs.map(j => `<div class="dlp-r"><div class="t"><b>${esc(j.title)}</b><span>${j.state === "queued" ? "в очереди" : j.state === "error" ? "" : (j.pct || 0) + "%"}</span></div>
+      ${j.state === "error" ? `<small class="err">${esc(j.error || "ошибка")}</small>` : `<small>${esc(j.msg || "")}</small><i><b style="width:${j.pct || 0}%"></b></i>`}</div>`).join("");
+    if (html !== this.seen) { $("dlList").innerHTML = html; this.seen = html; }
+  },
+  show(on) {
+    this.open = on;
+    $("dlPop")?.classList.toggle("hidden", !on);
+    if (on) { this.seen = ""; this.tick(); }
+  },
+};
+document.addEventListener("click", (e) => {
+  if (e.target.closest("#dlBtn")) { DL.show(!DL.open); return; }
+  if (DL.open && !e.target.closest("#dlPop")) {
+    // closing the list also hides failed downloads already shown (retry lives in the settings)
+    (DL.jobs || []).forEach(j => j.state === "error" && DL.dismissed.add(j.key + j.error));
+    DL.show(false);
+    DL.tick();
+  }
+});
+VG.dl = DL;
+DL.tick();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) DL.tick(); });
+// a download started anywhere (wizard «Скачать», gear) -> wake the ring at once
+const _inst = W.install.bind(W);
+W.install = async (keys) => { await _inst(keys); DL.tick(); };
 })();

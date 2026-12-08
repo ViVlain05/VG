@@ -16,6 +16,10 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="17" height="4.2" rx="1.4"/><rect x="3.5" y="9.9" width="17" height="4.2" rx="1.4"/><path d="M3.5 17.3h9"/><path d="M16.5 15.8v4.4M14.3 18h4.4"/></svg>
       <i class="jb-badge hidden" id="jobsBadge"></i>
     </button>
+    <button class="dlbtn hidden" id="dlBtn" title="Загрузка моделей" aria-label="Загрузка моделей">
+      <svg viewBox="0 0 24 24"><circle class="dl-track" cx="12" cy="12" r="9.5"/><circle class="dl-arc" id="dlArc" cx="12" cy="12" r="9.5"/><path class="dl-ar" d="M12 7.5v8M8.8 12.6 12 15.8l3.2-3.2"/></svg>
+    </button>
+    <div class="dlpop hidden" id="dlPop"><div class="dlp-h">Загрузка моделей</div><div id="dlList"></div><small class="dlp-n">Можно пользоваться VG — докачается само</small></div>
     <button class="ccsk" id="ccSkillsBtn" title="Скиллы, персонализация и память Claude Code" aria-label="Скиллы">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 3.5l1.6 4.4 4.4 1.6-4.4 1.6-1.6 4.4-1.6-4.4-4.4-1.6 4.4-1.6z"/><path d="M17.5 13.5l.85 2.15 2.15.85-2.15.85-.85 2.15-.85-2.15-2.15-.85 2.15-.85z"/><path d="M5.5 16.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z"/></svg>
     </button>
@@ -136,6 +140,7 @@
             </div>
             <div class="qhint hidden" id="vd-qhint"><span id="vd-qhintText"></span><button id="vd-qhintOk" title="Да, так">✓ да</button></div>
             <div class="qlist" id="vd-qlist"></div>
+            <button class="vcover" id="vd-cover" type="button" title="Сохранить обложку видео в Загрузки/VidLoad"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M20.5 15.5l-4.5-4.5-8 8"/></svg><span>Скачать обложку</span></button>
           </div></div>
         </div>
         <div class="below">
@@ -276,6 +281,7 @@
         <div class="cc-dock" id="cc-dock">
           <div class="dtop"><div class="logo" id="cc-logo"><b id="cc-logoName">Claude Code</b><span>.</span></div>
           <div class="cc-task hidden" id="cc-task"></div>
+          <div class="cc-reply hidden" id="cc-reply"></div>
           <div class="cc-chips" id="cc-chips"></div></div>
           <form class="field ibar" id="cc-form" autocomplete="off">
             <textarea id="cc-text" rows="1" spellcheck="false" placeholder="Что сделать?"></textarea>
@@ -423,7 +429,7 @@
       </header>
       <nav class="stabs" id="set-tabs"><i class="stpill" id="set-tabPill"></i>
         <button data-t="main" class="on">Основное</button><button data-t="look">Персонализация</button>
-        <button data-t="chats">Чаты</button><button data-t="perms">Доступы</button><button data-t="modes">Режимы</button><button data-t="ve" id="set-tabVe">Монтаж</button>
+        <button data-t="chats">Чаты</button><button data-t="perms">Доступы</button><button data-t="modes">Режимы</button><button data-t="ve" id="set-tabVe">VE</button>
       </nav>
       <div class="srows">
         <section class="sblock" data-tab="main">
@@ -475,7 +481,7 @@
         <div class="scard"><div class="mlist" id="set-modes"></div></div>
         </section>
         <section class="sblock" id="set-veBlock" data-tab="ve"><div>
-        <div class="shead">Монтаж</div>
+        <div class="shead">VE</div>
         <div class="scard">
         <div class="srow">
           <div class="stx"><b>Папка для исходников</b>
@@ -486,6 +492,10 @@
         <div class="srow">
           <div class="stx"><b>Нейронка для нарезки</b><small id="set-cutEngNote">Авто: Claude, если доступен, иначе Codex</small></div>
           <div class="sbtns"><select class="btn sel" id="set-cutEngine"></select></div>
+        </div>
+        <div class="srow" id="set-whereRow">
+          <div class="stx"><b>Где режет Claude Code</b><small id="set-cutWhereNote">Авто: комп или сервер, если свободен; занят — этот компьютер</small></div>
+          <div class="sbtns"><select class="btn sel" id="set-cutWhere"></select></div>
         </div>
         <div class="srow" id="set-vmRow">
           <div class="stx"><b>Нарезка: Claude в Windows</b>

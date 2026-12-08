@@ -769,6 +769,7 @@ def api_info():
         "options": {o["key"]: o for o in opts},
         "sizes": sizes,
         "thumb_file": thumb_file,
+        "thumbs": cover_candidates(info),
         "site": info.get("extractor_key") or info.get("extractor"),
         "uploader": info.get("uploader") or info.get("channel"),
         "duration": info.get("duration"),
@@ -818,6 +819,62 @@ def api_split():
     it = vd_task.intent(r["task"]) if r["task"] else {"quality": None, "all": False, "rest": ""}
     return jsonify(ok=True, links=r["links"], task=r["task"], quality=it["quality"],
                    quality_label=vd_task.quality_label(it["quality"]), all=it["all"])
+
+
+def cover_candidates(info: dict) -> list[str]:
+    """The video's cover, best first. YouTube: maxres → sd → hq as JPEG (yt-dlp often lists WebP first)."""
+    urls = []
+    if "youtube" in str(info.get("extractor_key") or info.get("extractor") or "").lower() and info.get("id"):
+        vid = info["id"]
+        urls = [f"https://i.ytimg.com/vi/{vid}/{n}.jpg" for n in ("maxresdefault", "sddefault", "hqdefault")]
+    return list(dict.fromkeys(urls + _thumb_candidates(info)))
+
+
+def save_cover(urls: list[str], title: str, dest: Path | None = None) -> Path:
+    """Download the first real cover (YouTube answers a missing maxres with a ~1 KB grey stub) into the downloads folder."""
+    dest = dest or DOWNLOAD_DIR
+    for url in urls:
+        try:
+            r = requests.get(url, headers={"User-Agent": UA}, timeout=20)
+        except Exception:  # noqa: BLE001
+            continue
+        ctype = r.headers.get("content-type", "")
+        if not (r.ok and len(r.content) > 5000 and ("image" in ctype or not ctype)):
+            continue
+        data, ext = r.content, ".png" if "png" in ctype else ".webp" if "webp" in ctype or url.split("?")[0].endswith(".webp") else ".jpg"
+        if ext == ".webp":                       # editors like JPEG better
+            try:
+                from io import BytesIO
+                from PIL import Image
+                b = BytesIO()
+                Image.open(BytesIO(data)).convert("RGB").save(b, "JPEG", quality=95)
+                data, ext = b.getvalue(), ".jpg"
+            except Exception:  # noqa: BLE001
+                pass
+        base = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", title or "Обложка").strip()[:120] or "Обложка"
+        dest.mkdir(parents=True, exist_ok=True)
+        p = dest / f"{base} — обложка{ext}"
+        n = 2
+        while p.exists():
+            p = dest / f"{base} — обложка {n}{ext}"
+            n += 1
+        p.write_bytes(data)
+        log("[vd] cover saved", p, len(data), "bytes")
+        return p
+    raise RuntimeError("Не получилось скачать обложку")
+
+
+@bp.post("/api/cover")
+def api_cover():
+    token = (request.get_json(silent=True) or {}).get("token")
+    inf = INFOS.get(token)
+    if not inf:
+        return jsonify(ok=False, error="Сначала вставь ссылку заново"), 400
+    try:
+        p = save_cover(inf.get("thumbs") or [], inf.get("title") or "")
+    except RuntimeError as e:
+        return jsonify(ok=False, error=str(e))
+    return jsonify(ok=True, path=str(p), name=p.name)
 
 
 @bp.post("/api/download")

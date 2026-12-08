@@ -55,6 +55,7 @@ def _req(url: str, method: str = "GET", body=None, headers: dict | None = None, 
             msg = None
         raise HubError(msg or f"сервер ответил {e.code}") from None
     except (urllib.error.URLError, TimeoutError, OSError) as e:
+        log("[hub] no connection:", url, e)
         raise HubError("нет связи с сервером") from e
 
 
@@ -206,6 +207,11 @@ def turn(req: dict, timeout: float = 3600):
                 continue
 
 
+def bridge_answer(cid: str, ans: dict) -> None:
+    """The answer to a bridge call of the running turn (app/bridge.py)."""
+    _json(_g(f"/hub/bridge/{cid}", "POST", ans, timeout=60))
+
+
 def stop(cid: str) -> None:
     try:
         _json(_g(f"/hub/stop/{cid}", "POST", {}, timeout=10))
@@ -219,7 +225,8 @@ def public() -> dict:
         return {"connected": False}
     m = me_cached()
     return {"connected": True, "name": c["name"], "url": c["url"], "host": c["url"].split("//", 1)[-1],
-            "online": m.get("online"), "storage": m.get("storage"), "budget": m.get("budget"), "limits": m.get("limits")}
+            "online": m.get("online"), "storage": m.get("storage"), "budget": m.get("budget"), "five": m.get("five"),
+            "limits": m.get("limits")}
 
 
 # ------------------------------------------------------------------ routes

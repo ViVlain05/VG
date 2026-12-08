@@ -310,7 +310,7 @@ def _with_needs(keys: list[str]) -> list[str]:
         if k in out:
             return
         c = comp(k)
-        if c["kind"] in ("venv", "gm") and not FAKE:
+        if c["kind"] in ("venv", "gm", "vc") and not FAKE:     # vc: Windows has no uv (2026-12-07 bug)
             add("uv")
         if c.get("needs"):
             add(c["needs"])
@@ -362,6 +362,7 @@ def _install(key: str, j: dict) -> None:
         _run([uv, "venv", "--python", PY, str(d)], j)
         j.update(pct=20, msg="ставлю пакеты")
         _run([uv, "pip", "install", "--python", str(_venv_py(c["venv"])), *c.get("pkgs_args", ()), *c["pkgs"]], j)
+        win_msvc(uv, _venv_py(c["venv"]), j)
     elif k == "hf":
         m = c["model"]()
         if c.get("runtime") and not c["runtime"]():           # Windows Florence: torch + transformers in the IMG venv
@@ -372,6 +373,7 @@ def _install(key: str, j: dict) -> None:
             if not _venv_py(c["venv"]).exists():
                 _run([uv, "venv", "--python", PY, str(ROOT / c["venv"])], j)
             _run([uv, "pip", "install", "--python", str(_venv_py(c["venv"])), *c["pkgs_args"], *c["pkgs"]], j)
+            win_msvc(uv, _venv_py(c["venv"]), j)
         if m.get("urls"):                              # single files from several repos (the AMD / sd.cpp set)
             d = _img().MODELS_DIR / m["dir"]
             stop = threading.Event()
@@ -400,6 +402,7 @@ def _install(key: str, j: dict) -> None:
             _run([uv, "venv", "--python", PY, str(vs.VS_ROOT / ".venv")], j)
         j.update(pct=5, msg="ставлю пакеты (torch, whisper, TTS — это долго)")
         _run([uv, "pip", "install", "--python", vs.VS_PY, *c["pkgs_args"], *c["pkgs"]], j)
+        win_msvc(uv, vs.VS_PY, j)
         j.update(pct=35, msg="качаю модели")
         p = subprocess.Popen([vs.VS_PY, str(vs.VS_WIN), "--download"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                              text=True, encoding="utf-8", env=vs.win_env(), cwd=str(vs.VS_WIN.parent))
@@ -449,7 +452,7 @@ def _install(key: str, j: dict) -> None:
         while True:
             jb = prefs._job_pub()
             j.update(pct=jb.get("pct", 0), msg=jb.get("msg") or "ставлю")
-            if jb["state"] == "done" or installed(key):
+            if jb["state"] == "done" or (installed(key) and jb["state"] != "running"):   # files land before the check
                 return
             if jb["state"] == "error":
                 raise RuntimeError(jb.get("error") or "ошибка")
@@ -484,11 +487,31 @@ def _install_gm(j: dict) -> None:
         _run([uv, "venv", "--python", PY, str(root / ".venv")], j)
     j.update(pct=20, msg="ставлю пакеты (torch — это долго)")
     _run([uv, "pip", "install", "--python", gm.GIGA_PY, "-e", f"{root}[torch]", "flask", "soundfile"], j)
+    win_msvc(uv, gm.GIGA_PY, j)
     j.update(pct=70, msg="качаю модель")
     r = subprocess.run([gm.GIGA_PY, "-c", "import transcribe; transcribe.ensure_weights()"], cwd=str(root),
                        capture_output=True, text=True, env=dict(os.environ, PATH=SYS_PATH), timeout=3600)
     if r.returncode != 0:
         raise RuntimeError("не скачалась модель GigaAM — проверь интернет и нажми ещё раз")
+
+
+def win_msvc(uv: str, py, j: dict | None = None) -> None:
+    """Windows (2026-12-07): torch (c10.dll) and ctranslate2 need the MSVC runtime, missing on a fresh PC — import
+    failed with WinError 126. The msvc-runtime wheel brings the DLLs into the venv; a copy next to the libraries that
+    load them is enough (they add their own folder to the DLL path). No admin rights, no vc_redist installer."""
+    if not IS_WIN:
+        return
+    if j is not None:
+        j["msg"] = "библиотеки Visual C++"
+    venv = Path(py).parent.parent
+    _run([uv, "pip", "install", "--python", str(py), "msvc-runtime"], j or {})
+    site = venv / "Lib" / "site-packages"
+    dlls = [d for s in (venv / "Scripts", venv) for d in s.glob("*.dll")]
+    for target in (site / "torch" / "lib", site / "ctranslate2"):
+        if target.is_dir():
+            for d in dlls:
+                if not (target / d.name).exists():
+                    shutil.copy2(d, target / d.name)
 
 
 def _run(cmd: list[str], j: dict) -> None:
@@ -722,6 +745,24 @@ def api_parts():
     if "lai" in (b.get("modes") or []) and lai in _llm().CATALOG:
         keys.append("lai:" + lai)
     return jsonify(ok=True, parts=[comp_public(k) for k in keys if not comp(k).get("hidden")])
+
+
+@bp.get("/api/setup/jobs")
+def api_jobs():
+    """Downloads still going (wizard queue + VC from the gear) for the top-bar ring; [] = hide it."""
+    from . import prefs
+    out = []
+    with _lock:
+        items = list(JOBS.items())
+    for k, j in items:
+        if j.get("state") in ("running", "queued", "error") and not comp(k).get("hidden"):
+            out.append({"key": k, "title": comp_public(k).get("title") or k, "state": j["state"], "pct": j.get("pct", 0),
+                        "msg": j.get("msg") or "", "error": j.get("error")})
+    pj = prefs._job_pub()
+    if pj.get("state") in ("running", "error") and pj.get("mode") == "vc" and not any(x["key"] == "vc" for x in out):
+        out.append({"key": "vc", "title": "Чистка звука", "state": pj["state"], "pct": pj.get("pct", 0),
+                    "msg": pj.get("msg") or "", "error": pj.get("error")})
+    return jsonify(ok=True, jobs=out)
 
 
 @bp.post("/api/setup/install")

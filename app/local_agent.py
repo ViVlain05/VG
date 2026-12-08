@@ -708,6 +708,7 @@ def run_local_turn(cid: str, url_for=None) -> str:
     msg = next((m for m in cc.messages(cid) if m["id"] == c["pending"]), None)
     if not msg:
         raise RuntimeError("сообщение не найдено")
+    msg = cc.compose(c, msg)                         # reply / quoted fragment / history after an edit
     key = c.get("model") if c.get("model") in local_llm.CATALOG else "gpt-oss-20b"
     effort = c.get("effort") if c.get("effort") in local_llm.EFFORTS else "medium"
     cwd = c.get("cwd") or str(Path.home())

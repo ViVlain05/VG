@@ -34,8 +34,9 @@ def setup():
     ve_llm.public_country = lambda force=False: NET["ip"][0] if NET["ip"] else None
     ve_llm.vm_state = lambda name: VM["state"]
     ve_llm.vm_pick = lambda name=None: {"name": "Windows 11", "state": VM["state"]}
-    ve_llm.guest_country = lambda name: VM["guest"]
+    ve_llm.guest_country = lambda name, force=True: VM["guest"]
     ve_llm.set_allowed(ve_llm.DEFAULT_COUNTRIES)          # CA or US
+    ve_llm.set_where("mac")                               # the old tests: the VPN on the Mac (vm mode: test_vm_mode)
 
 
 def reset():
@@ -179,7 +180,7 @@ def test_claude_ask_interrupted():
         ve_llm.STAGE = Path(td)
         ve_llm.preflight = lambda name: None
         ve_llm.probe_claude = lambda name, force=False: {"ok": True, "path": "claude", "home": r"\\Mac\Home"}
-        ve_llm.gate = lambda force=False: (True, "CA")
+        ve_llm.gate = lambda force=False, vm=None: (True, "CA")
 
         def guest(name, args, timeout):
             G.trip("тест", name)
@@ -193,6 +194,38 @@ def test_claude_ask_interrupted():
     print("claude_ask interrupted ok")
 
 
+def test_vm_mode():
+    """2026-12-08: the VPN lives inside Windows. Only Windows' own country counts; the Mac may be anywhere; a trip
+    kills VG's claude runs but never cuts net0 / suspends (the VPN in the VM must be able to come back)."""
+    reset()
+    ve_llm.set_where("vm")
+    G.GUEST_EVERY_VM = 0.1
+    try:
+        NET["ip"] = ["RU", "RU", "RU"]; NET["vpns"] = set(); NET["iface"] = "en0"      # the Mac: no VPN at all
+        with G.hold("cc:test", "Windows 11"):
+            time.sleep(0.6)
+            assert not G.interrupted(), G.status()                                    # Mac's country ignored
+            VM["guest"] = "RU"                                                         # Windows' VPN dropped
+            lat = wait_trip(3)
+        assert lat is not None, G.status()
+        assert CALLS == [("exec", "Windows 11", "kill")], CALLS                        # no net0 cut, no suspend
+        assert VM["state"] == "running" and "Windows выходит через RU" in G.status()["reason"]
+        VM["guest"] = "US"                                                             # VPN back inside Windows
+        t = time.time()
+        while time.time() - t < 5 and not G.status().get("restored"):
+            time.sleep(0.05)
+        assert G.status().get("restored") and not G.interrupted(), G.status()
+        assert ve_llm.gate(vm="Windows 11") == (True, "US")                           # gate = Windows' country
+        VM["state"] = "stopped"
+        assert ve_llm.gate() == (False, None)                                          # Windows off: no
+        VM.update(state="running", guest=None)
+        assert ve_llm.gate(vm="Windows 11") == (False, None)                           # unknown: fail closed
+    finally:
+        ve_llm.set_where("mac")
+        reset()
+    print("vm mode ok")
+
+
 if __name__ == "__main__":
     setup()
     test_verdict()
@@ -202,5 +235,6 @@ if __name__ == "__main__":
     test_unknown_trips()
     test_recovery()
     test_monitor_only_while_active()
+    test_vm_mode()
     test_claude_ask_interrupted()
     print("all ok")

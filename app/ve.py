@@ -182,7 +182,7 @@ def cut_skill(items: list[dict] | None = None) -> dict | None:
 
 def prompt_ready(kind: str = "podcast") -> bool:
     """Something to cut with: the installed Claude skill, or (fallback, and for Codex) the prompt file."""
-    if IS_WIN:      # no Parallels VM here: the cut always goes through Codex, which reads the prompt file
+    if IS_WIN and len(cut_wheres()) < 2:      # no Claude Code reachable: the cut goes through Codex (prompt file)
         return prompt_file_ready(kind)
     return bool(cut_skill()) or prompt_file_ready(kind)
 
@@ -357,6 +357,12 @@ class Job:
             d["overall"], d["overall_eta"] = self.overall(d)
         except Exception:
             d["overall"], d["overall_eta"] = 0.0, None
+        try:          # where this project's Claude Code cut goes now (card chip): its own choice or the setting
+            d["where_eff"] = resolve_where(d.get("cut_where")) if cut_engine() in ("claude", "auto") else None
+            d["wheres"] = [{"key": x["key"], "label": x["label"]} for x in cut_wheres()]
+            d["where_def"] = cut_where()
+        except Exception:
+            d["where_eff"] = None
         return d
 
 
@@ -807,10 +813,10 @@ def claude_cli() -> str | None:
 def cut_engines() -> list[dict]:
     """The «Нейронка для нарезки» choices (Dima, 2026-12-06): auto, Claude Code, Codex, Grok, a downloaded local model."""
     from . import grok, local_llm
-    has_vm = (not IS_WIN) and bool(ve_llm.prlctl())
+    has_vm = len(cut_wheres()) > 1          # VM, this computer, the home PC or a paired server
     out = [{"key": "auto", "label": "Авто", "ok": True},
-           {"key": "claude", "label": "Claude Code", "ok": has_vm or bool(claude_cli()),
-            "note": "" if (has_vm or claude_cli()) else "Claude Code не установлен на этом компьютере"},
+           {"key": "claude", "label": "Claude Code", "ok": has_vm,
+            "note": "" if has_vm else "Claude Code не установлен на этом компьютере"},
            {"key": "codex", "label": "Codex", "ok": bool(codex_bin()), "note": "" if codex_bin() else "Codex не установлен"},
            {"key": "grok", "label": "Grok", "ok": bool(grok.binary()), "note": "" if grok.binary() else "Grok не установлен"}]
     for k in local_llm.installed():
@@ -823,9 +829,71 @@ def cut_engine() -> str:
     return e if any(x["key"] == e for x in cut_engines()) else "auto"
 
 
-def cut_backend(force: bool = False, probe_guest: bool = False) -> dict:
+_WHERES: list = [0.0, None]
+
+
+def cut_wheres() -> list[dict]:
+    """Where Claude Code cuts (Dima, 2026-12-07): wherever this VG can reach one — the home PC (owner), the server this
+    device is paired to (code), Windows in the Parallels VM, or Claude Code installed on this computer itself.
+    Cached 5 s: job cards ask on every poll."""
+    if _WHERES[1] is not None and time.time() - _WHERES[0] < 5:
+        return _WHERES[1]
+    _WHERES[1] = _cut_wheres()
+    _WHERES[0] = time.time()
+    return _WHERES[1]
+
+
+def _cut_wheres() -> list[dict]:
+    from . import hub, pc_remote
+    out = [{"key": "auto", "label": "Авто", "note": "комп или сервер, если свободен; занят — этот компьютер"}]
+    if pc_remote.configured():
+        out.append({"key": "pc", "label": "Комп", "note": "Claude Code на компе (WSL)"})
+    if hub.connected():
+        out.append({"key": "hub", "label": "Сервер", "note": "Claude Code на сервере · " + (hub.cfg().get("name") or "")})
+    if not IS_WIN and ve_llm.prlctl():
+        out.append({"key": "vm", "label": "Windows (виртуалка)", "note": "Claude Code в Windows на этом Mac"})
+    if claude_cli():
+        out.append({"key": "local", "label": "Этот компьютер" if IS_WIN else "Этот Mac", "note": "Claude Code здесь"})
+    return out
+
+
+def cut_where() -> str:
+    w = settings().get("cut_where") or "auto"
+    return w if any(x["key"] == w for x in cut_wheres()) else "auto"
+
+
+def resolve_where(want: str | None = None) -> str:
+    """auto: the PC when it is free, else the server, else this computer (VM first); a busy PC is the last resort.
+    `want` = a project's own choice (its card), else the setting."""
+    keys = [x["key"] for x in cut_wheres()]
+    w = want if want in keys else cut_where()
+    if w != "auto":
+        return w
+    if "pc" in keys:
+        from . import devices
+        s = devices.state("pc", "cc")
+        if s["ok"] and s["free"]:
+            return "pc"
+    if "hub" in keys:
+        from . import hub
+        if hub.me_cached().get("online") is not False:
+            return "hub"
+    for k in ("vm", "local", "pc"):
+        if k in keys:
+            return k
+    return "vm"
+
+
+def cut_backend(force: bool = False, probe_guest: bool = False, where: str | None = None) -> dict:
     codex = {"installed": bool(codex_bin()), "logged_in": codex_logged_in(force=force) if codex_bin() else False}
     eng = cut_engine()
+    if eng in ("claude", "auto"):
+        where = resolve_where(where)
+        if where in ("pc", "hub") or (where == "local" and claude_cli()):
+            backend = {"pc": "claude_pc", "hub": "claude_hub"}.get(where, "claude_cli")
+            return {"choice": eng, "where": where, "vm": None, "claude": None, "codex": codex, "backend": backend,
+                    "model": None, "vm_unavailable": True,
+                    "vpn": {"country": None, "ok": False, "allowed": [], "word": "", "vpn": "", "na": True}}
     if eng in ("codex", "grok") or eng.startswith("local:") or (eng == "claude" and (IS_WIN or not ve_llm.prlctl())):
         backend = {"claude": "claude_cli"}.get(eng, eng.split(":")[0])
         return {"choice": eng, "vm": None, "claude": None, "codex": codex, "backend": backend,
@@ -845,7 +913,22 @@ def cut_missing(j: "Job | None", kind: str, start_vm: bool = False, force: bool 
     """What the cut still waits for, in the order Dmitry fixes it. Starts the VM only when everything before it is ok."""
     if not prompt_ready(kind):
         return ["скилл нарезки"], {"backend": None}
-    st = cut_backend(force=force, probe_guest=False)
+    st = cut_backend(force=force, probe_guest=False, where=(j.d.get("cut_where") if j else None))
+    if st["backend"] in ("claude_pc", "claude_hub"):
+        if not cut_skill() and not prompt_file_ready(kind):
+            return ["скилл или промпт нарезки"], st
+        if st["backend"] == "claude_pc":
+            from . import pc_remote
+            h = pc_remote.health(max_age=5)
+            if not h.get("online"):
+                return ["комп в сети"], st
+            if not (h.get("cc") or {}).get("ok"):
+                return ["VPN на компе"], st
+        else:
+            from . import hub
+            if not hub.connected():
+                return ["подключение к серверу"], st
+        return [], st
     if st["backend"] in ("grok", "claude_cli", "local"):
         if not prompt_file_ready(kind):
             return ["промпт нарезки (шестерёнка → Монтаж)"], st
@@ -933,7 +1016,9 @@ def stage_cut(j: Job) -> None:
                 time.sleep(1)
         j.set(state="running")
         try:
-            if st.get("backend") == "codex":
+            if st.get("backend") in ("claude_pc", "claude_hub"):
+                _cut_remote(j, d, st["where"], transcript, out_xml)
+            elif st.get("backend") == "codex":
                 _cut_codex(j, d, kind, transcript, offset, out_xml)
             elif st.get("backend") in ("grok", "claude_cli"):
                 _cut_cli(j, d, st["backend"], transcript, offset, out_xml)
@@ -1100,6 +1185,128 @@ def _cut_claude(j: Job, d: Path, st: dict, transcript: Path | None, out_xml: Pat
     j.stage("cut", pct=100.0, eta=0, done=True, msg=f"{out_xml.name} · {info['reels']} кусков · {mm} мин")
 
 
+def claude_remote(where: str, prompt: str, cid: str, timeout: float, model: str | None = None,
+                  effort: str | None = None) -> str:
+    """One headless Claude Code call on the home PC (ssh -> WSL vgcc-turn) or on the paired server (hub): the same
+    request CC chats send; returns the final text. The remote side keeps its own VPN rules."""
+    from . import cc
+    cmd, _env = cc.build_command({"model": model, "effort": effort})
+    req = {"cid": cid, "project": "", "args": cmd[1:], "prompt": prompt, "files": []}
+    final, err = None, ""
+
+    def take(ev: dict) -> None:
+        nonlocal final, err
+        if ev.get("type") == "vg_hub_error":
+            err = ev.get("message") or err
+        elif ev.get("type") == "result":
+            if ev.get("is_error"):
+                err = str(ev.get("result") or ev.get("subtype") or "ошибка")[:300]
+            else:
+                final = ev.get("result") or ""
+    if where == "hub":
+        from . import hub
+        try:
+            for ev in hub.turn(req, timeout):
+                take(ev)
+        except hub.HubError as e:
+            raise ve_llm.LlmError(f"сервер: {e}") from None
+    else:
+        p = subprocess.Popen(cc.PC_SSH, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        threading.Thread(target=lambda: (p.stdin.write(json.dumps(req, ensure_ascii=False).encode("utf-8")),
+                                         p.stdin.close()), daemon=True).start()
+        errs: list[bytes] = []
+        threading.Thread(target=lambda: errs.extend(p.stderr), daemon=True).start()
+        killer = threading.Timer(timeout, p.kill)
+        killer.start()
+        try:
+            for raw in p.stdout:
+                try:
+                    take(json.loads(raw.decode("utf-8", "replace")))
+                except ValueError:
+                    continue
+            rc = p.wait()
+        finally:
+            killer.cancel()
+        if final is None:
+            tail = b"".join(errs).decode("utf-8", "replace").strip().splitlines()
+            err = err or ("нет связи с компом (ssh)" if rc == 255 else "VPN на компе выключен" if rc in (42, 43)
+                          else (tail[-1][:200] if tail else ""))
+    if final is None:
+        raise ve_llm.LlmError(("Claude на " + ("сервере" if where == "hub" else "компе") + " не ответил")
+                              + (f": {err}" if err else ""))
+    return final
+
+
+def build_remote_prompt(j: Job, transcript: Path | None, t_off: float, out_xml: Path) -> str:
+    """For Claude on the PC / server: no access to the project files, so the transcript travels in the message and a
+    cut list comes back. With a cut skill it works by the skill (the account's skills are synced there)."""
+    sk = cut_skill()
+    if not sk:
+        return build_cut_prompt(j, transcript, t_off, out_xml, for_claude=True)
+    p = j.d["parsed"] or {}
+    d = Path(j.d["dir"])
+    rep_ = read_json(d / ".vg" / "sync.json", {})
+    seq = rep_.get("sequence") or {}
+    kind = p.get("type") or "podcast"
+    L = [f"Используй скилл `{sk['name']}` (он есть у тебя в Claude Code) и реши по нему, что остаётся в монтаже этой записи.",
+         "Работай сам до конца, вопросов не задавай: где скилл предлагает спросить — реши по его правилам и запиши в notes.",
+         "Файлов проекта у тебя нет: XML собирает VG по твоему списку кусков.", "",
+         "## Проект (заполняет VG)", f"- Тип: {'подкаст' if kind == 'podcast' else 'говорящая голова'}",
+         f"- Клиент: {p.get('client') or '—'}", f"- Гость: {p.get('guest') or '—'}",
+         f"- Пожелания монтажёра: {p.get('instructions') or '—'}",
+         f"- Запись: {len(rep_.get('files') or [])} файл(ов), камер {seq.get('video_tracks', 0)}, "
+         f"длина {int((seq.get('duration') or 0) // 60)} мин", "",
+         "## Расшифровка основного звука (время файла)", _srt_compact(transcript) or "(расшифровки нет)"]
+    return "\n".join(L) + "\n" + CLAUDE_CONTRACT
+
+
+def _cut_remote(j: Job, d: Path, where: str, transcript: Path | None, out_xml: Path) -> None:
+    rep_ = read_json(d / ".vg" / "sync.json", {})
+    files = rep_.get("files") or []
+    aud = [f for f in files if f.get("kind") == "audio"] or files
+    main = max(aud, key=lambda f: f.get("duration", 0), default={})
+    t_off = float(main.get("start_sec") or 0)
+    k = float(main.get("drift_ppm") or 0) * 1e-6
+    conf = cut_conf()
+    prompt = build_remote_prompt(j, transcript, t_off, out_xml)
+    (d / ".vg").mkdir(parents=True, exist_ok=True)
+    (d / ".vg" / "cut_prompt.md").write_text(prompt, encoding="utf-8")
+    media_min = float(j.d.get("audio_min") or 0) or 30.0
+    rr = rates()
+    expect = rr["cut_fixed"] + rr["cut_s_per_min"] * media_min
+    place = "сервере" if where == "hub" else "компе"
+    stop, th, active = _ticker(j, expect, f"Claude нарезает на {place}…")
+    try:
+        answer = claude_remote(where, prompt, "vecut_" + str(j.id),
+                               timeout=max(1800.0, expect * 6), model=conf["cut_model"], effort=conf["cut_effort"])
+    finally:
+        stop.set()
+        th.join(2)
+    (d / ".vg" / "claude_answer.txt").write_text(answer, encoding="utf-8")
+    m = re.search(r"\{.*\}", answer, re.S)
+    try:
+        data = json.loads(m.group(0)) if m else {}
+    except Exception:
+        data = {}
+    segs = []
+    for s_ in data.get("segments") or []:
+        a, b = _tc_parse(s_.get("start")), _tc_parse(s_.get("end"))
+        if a is not None and b is not None and b > a:
+            segs.append((t_off + a * (1 + k), t_off + b * (1 + k)))
+    if not segs:
+        raise RuntimeError("Claude ответил, но без кусков монтажа. Ответ: .vg/claude_answer.txt")
+    info = ve_reels.build_reels_xml(Path(j.d["outputs"]["sync_xml"]), rep_, segs, out_xml, out_xml.stem,
+                                    ref="sync", gap_sec=0.0, label="Кусок")
+    if media_min > 1 and active[0] > 30:
+        learn("cut_s_per_min", max(0.5, (active[0] - rr["cut_fixed"]) / media_min))
+    with j.lock:
+        j.d["outputs"]["cut_xml"] = str(out_xml)
+        if data.get("notes"):
+            j.d["cut_notes"] = str(data["notes"])[:2000]
+    mm = int(info["duration"] // 60)
+    j.stage("cut", pct=100.0, eta=0, done=True, msg=f"{out_xml.name} · {info['reels']} кусков · {mm} мин · на {place}")
+
+
 def _cut_codex(j: Job, d: Path, kind: str, transcript: Path | None, offset: float, out_xml: Path) -> None:
     prompt = build_cut_prompt(j, transcript, offset, out_xml)
     (d / ".vg" / "cut_prompt.md").write_text(prompt, encoding="utf-8")
@@ -1220,7 +1427,7 @@ def _cut_local(j: Job, d: Path, model: str, transcript: Path | None, out_xml: Pa
 def _parse_text(text: str) -> dict:
     """Claude in the VM when it is already up (no booting Windows just for a phrase), then Codex, then the rules."""
     try:
-        st = cut_backend(probe_guest=False)
+        st = cut_backend(probe_guest=False, where="vm")        # parsing a phrase: only an already running VM
         vm = st.get("vm")
         cl = (st.get("claude") or {})
         if vm and vm["state"] == "running" and st["vpn"]["ok"] and cl.get("ok") and cl.get("cred"):
@@ -1234,7 +1441,7 @@ def _parse_text(text: str) -> dict:
 
 def llm_parse_ready() -> bool:
     try:
-        st = cut_backend(probe_guest=False)
+        st = cut_backend(probe_guest=False, where="vm")
         cl = st.get("claude") or {}
         if st.get("vm") and st["vm"]["state"] == "running" and st["vpn"]["ok"] and cl.get("ok") and cl.get("cred"):
             return True
@@ -1410,7 +1617,7 @@ LLM_SNAP: dict = {}
 
 
 def _llm_snapshot() -> dict:
-    st = cut_backend(probe_guest=False)
+    st = cut_backend(probe_guest=False, where="vm")             # the VM / VPN watch (CC chats, parse)
     vm, cl, vpn = st.get("vm") or {}, st.get("claude") or {}, st.get("vpn") or {}
     return {"backend": st.get("backend"), "vm": vm.get("name"), "vm_state": vm.get("state"),
             "claude": bool(cl.get("ok")), "claude_cred": bool(cl.get("cred")), "country": vpn.get("country"),
@@ -1524,6 +1731,14 @@ def api_action(jid, action):
         retry(j)
     elif action == "dismiss":
         j.set(dismissed=True)
+    elif action == "where":
+        # this project only (Dima, 2026-12-07): move its Claude Code cut PC <-> Mac without touching the setting; a
+        # waiting cut re-checks at once, a running one keeps going (the choice applies to its next try)
+        w = (request.get_json(silent=True) or {}).get("where") or ""
+        if w and w != "auto" and w not in [x["key"] for x in cut_wheres()]:
+            return jsonify(ok=False, error="такого места нет"), 400
+        j.set(cut_where=None if w in ("", "default") else w)
+        j.d["retry_now"] = True
     elif action == "open":
         p = j.d.get("dir")
         if p and Path(p).exists():
@@ -1544,7 +1759,7 @@ def api_recheck():
 
 @bp.get("/api/settings")
 def api_settings():
-    st = cut_backend(force=bool(request.args.get("force")), probe_guest=True)
+    st = cut_backend(force=bool(request.args.get("force")), probe_guest=True, where="vm")   # the «Claude в Windows» row
     return jsonify(ok=True, base=base_info(), prompt={"path": str(PROMPT), "ready": prompt_ready()},
                    codex=st["codex"], llm=st, cut=cut_pub())
 
@@ -1557,7 +1772,7 @@ def cut_pub() -> dict:
             seen.add(i["name"])
             names.append({"name": i["name"], "source": i.get("source"), "description": (i.get("description") or "")[:200]})
     return dict(cut_conf(), skill=cut_skill(items), auto=auto_cut_skill(items), skills=names, engine=cut_engine(),
-                engines=cut_engines())
+                engines=cut_engines(), where=cut_where(), wheres=cut_wheres())
 
 
 @bp.post("/api/settings")
@@ -1572,6 +1787,8 @@ def api_settings_set():
     upd = {}
     if body.get("cut_engine") and any(x["key"] == body["cut_engine"] for x in cut_engines()):
         upd["cut_engine"] = body["cut_engine"]
+    if body.get("cut_where") and any(x["key"] == body["cut_where"] for x in cut_wheres()):
+        upd["cut_where"] = body["cut_where"]
     if "cut_skill" in body:
         upd["cut_skill"] = str(body["cut_skill"] or "").strip()
     if body.get("cut_model") in CUT_MODELS:

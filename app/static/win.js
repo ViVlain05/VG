@@ -24,12 +24,25 @@
     if (ph && has(ph)) root.setAttribute("placeholder", fix(ph));
     for (const c of root.childNodes) walk(c);
   };
+  // Lag fix (2026-12-07): walking every added subtree synchronously on each DOM change (chat streaming, progress
+  // bars) cost a lot on weaker PCs. Now changes are batched once per frame and a subtree without «⌘»/«Finder»
+  // anywhere in its markup is skipped by one native string check.
+  let pending = new Set(), queued = false;
+  const flush = () => {
+    queued = false;
+    const nodes = pending; pending = new Set();
+    for (const n of nodes) {
+      if (!n.isConnected) continue;
+      if (n.nodeType === 1 && !has(n.outerHTML)) continue;
+      walk(n);
+    }
+  };
+  const push = (n) => { pending.add(n); if (!queued) { queued = true; requestAnimationFrame(flush); } };
   const start = () => {
     walk(document.body);
     new MutationObserver((ms) => ms.forEach((m) => {
-      if (m.type === "attributes") walk(m.target);
-      else if (m.type === "characterData") walk(m.target);
-      else m.addedNodes.forEach(walk);
+      if (m.type === "childList") m.addedNodes.forEach((n) => (n.nodeType === 1 || n.nodeType === 3) && push(n));
+      else push(m.target);
     })).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["title", "placeholder"] });
   };
   document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", start) : start();

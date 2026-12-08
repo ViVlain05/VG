@@ -150,6 +150,7 @@ function cardSkeleton(j) {
     <div class="vtop">
       <div class="vtt"><div class="vtitle"><b class="vname"></b><span class="vtag dim vfb hidden">в «Загрузках»</span></div></div>
       <div class="vsum"><div class="bar"><i></i></div><span class="vpct">0%</span></div>
+      <button class="vwhere hidden" title="Где Claude Code режет этот проект — только для него"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="11" rx="2"/><path d="M9 19.5h6M12 16v3.5"/></svg><span></span></button>
       <div class="vctl">
         <button class="ib vfolder" title="Открыть папку">${I.folder}</button>
         <button class="ib vpause" title="Пауза">${I.pause}</button>
@@ -173,6 +174,7 @@ function cardSkeleton(j) {
   el.querySelector(".vtt").onclick = toggle;
   el.querySelector(".vsum").onclick = toggle;
   el.querySelector(".vfolder").onclick = () => act(j.id, "open");
+  el.querySelector(".vwhere").onclick = (e) => { e.stopPropagation(); whereMenu(el, cards.get(j.id)?.job || j); };
   el.querySelector(".vpause").onclick = () => act(j.id, el.classList.contains("paused") ? "resume" : "pause");
   el.querySelector(".vreset").onclick = () => {
     const c = cards.get(j.id)?.job;
@@ -185,6 +187,33 @@ function cardSkeleton(j) {
   el.querySelector(".vpath").onclick = () => { const c = cards.get(j.id)?.job; if (c?.dir) api("/api/open-path", { path: c.dir }); };
   requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove("enter")));
   return el;
+}
+/* Per-project «where Claude Code cuts» (Dima, 2026-12-07): the PC is away for hours -> move just this project to the
+   Mac (or back) without touching the setting or restarting it; a waiting cut picks the new place up at once. */
+function whereMenu(el, j) {
+  document.querySelector(".vwmenu")?.remove();
+  const ws = (j.wheres || []).filter(x => x.key !== "auto");
+  const defLabel = ((j.wheres || []).find(x => x.key === j.where_def) || {}).label || "Авто";
+  const items = [{ key: "default", label: `Как в настройках · ${defLabel}`, on: !j.cut_where },
+                 ...((j.where_def !== "auto") ? [{ key: "auto", label: "Авто: комп, если свободен", on: j.cut_where === "auto" }] : []),
+                 ...ws.map(x => ({ key: x.key, label: x.label, on: j.cut_where === x.key }))];
+  const m = document.createElement("div");
+  m.className = "vwmenu";
+  m.innerHTML = `<small>Где режет Claude Code · только этот проект</small>` + items.map(x =>
+    `<button data-w="${esc(x.key)}" class="${x.on ? "on" : ""}">${esc(x.label)}${x.on ? " ✓" : ""}</button>`).join("");
+  document.body.appendChild(m);
+  const r = el.querySelector(".vwhere").getBoundingClientRect();
+  m.style.top = (r.bottom + 6) + "px";
+  m.style.left = Math.max(8, Math.min(innerWidth - 268, r.right - 260)) + "px";
+  m.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-w]"); if (!b) return;
+    m.remove();
+    const res = await api(`/api/job/${encodeURIComponent(j.id)}/where`, { where: b.dataset.w });
+    if (res && res.ok === false) toast(res.error || "Не получилось");
+    else toast(j.state === "running" && j.stage === "cut" ? "Сохранил — сработает со следующей попытки нарезки" : "Готово: этот проект режется там");
+    refresh();
+  });
+  setTimeout(() => document.addEventListener("click", function off(e) { if (!m.contains(e.target)) { m.remove(); document.removeEventListener("click", off); } }), 0);
 }
 async function act(id, action) {
   const r = await api(`/api/job/${encodeURIComponent(id)}/${action}`, {});
@@ -241,6 +270,15 @@ function updateCard(el, j) {
   pb.classList.toggle("off", j.state === "done" || j.state === "error");
   el.classList.toggle("nopause", j.state === "done" || j.state === "error");
   el.querySelector(".vfolder").classList.toggle("off", !j.exists);
+  const wb = el.querySelector(".vwhere");
+  const showW = !!j.where_eff && (j.wheres || []).length > 2 && !["done", "error"].includes(j.state)
+    && (j.plan && j.plan.length ? j.plan : [{ id: "cut" }]).some(x => x.id === "cut");
+  wb.classList.toggle("hidden", !showW);
+  if (showW) {
+    const lb = ((j.wheres || []).find(x => x.key === j.where_eff) || {}).label || j.where_eff;
+    wb.querySelector("span").textContent = lb.replace("Windows (виртуалка)", "Mac");
+    wb.classList.toggle("own", !!j.cut_where);
+  }
   // overall bar (collapsed view)
   const ov = Math.max(0, Math.min(100, j.overall || 0));
   el.querySelector(".vsum .bar > i").style.width = ov.toFixed(1) + "%";
@@ -380,10 +418,20 @@ function fillCut(c, pr) {
     es.innerHTML = c.engines.map(x => `<option value="${esc(x.key)}"${x.ok ? "" : " disabled"}>${esc(x.label)}${x.ok ? "" : " — нет"}</option>`).join("");
     es.value = c.engine || "auto";
     const cur = c.engines.find(x => x.key === es.value) || {};
-    G("set-cutEngNote").textContent = es.value === "auto" ? (WIN ? "Авто: Codex" : "Авто: Claude, если доступен, иначе Codex")
+    G("set-cutEngNote").textContent = es.value === "auto" ? "Авто: Claude Code, если доступен, иначе Codex"
       : es.value.startsWith("local:") ? "Локально: модель получает расшифровку и отдаёт список кусков, XML собирает VG"
       : `${cur.label}: читает промпт нарезки и сам пишет XML`;
     G("set-vmRow")?.classList.toggle("hidden", !(es.value === "auto" || es.value === "claude") || WIN);
+  }
+  const ws = G("set-cutWhere");
+  if (ws && c.wheres) {    // where Claude Code cuts (2026-12-07): PC · server · VM · this computer · auto
+    ws.innerHTML = c.wheres.map(x => `<option value="${esc(x.key)}">${esc(x.label)}</option>`).join("");
+    ws.value = c.where || "auto";
+    const cur = c.wheres.find(x => x.key === ws.value) || {};
+    G("set-cutWhereNote").textContent = cur.note || "";
+    const claudeOn = !es || es.value === "auto" || es.value === "claude";
+    G("set-whereRow").classList.toggle("hidden", !claudeOn || c.wheres.length < 3);   // only auto + one place: no choice
+    if (G("set-vmRow")) G("set-vmRow").classList.toggle("hidden", !claudeOn || WIN || !["vm", "auto"].includes(ws.value));
   }
 }
 async function saveCut(k, v) {
@@ -419,6 +467,7 @@ function init() {
   G("set-cutModel").onchange = (e) => saveCut("cut_model", e.target.value);
   G("set-cutEffort").onchange = (e) => saveCut("cut_effort", e.target.value);
   G("set-cutEngine") && (G("set-cutEngine").onchange = (e) => saveCut("cut_engine", e.target.value));
+  G("set-cutWhere") && (G("set-cutWhere").onchange = (e) => saveCut("cut_where", e.target.value));
   refresh().then(schedule);
   // cut readiness (Codex login / cutting skill): re-check as soon as the window comes back
   window.addEventListener("focus", () => { if (state.jobs.some(j => j.state === "waiting")) api("/api/recheck", {}).then(refresh); });

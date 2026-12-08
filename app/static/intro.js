@@ -9,7 +9,7 @@
    Fonts: static/fonts (OFL). Used by setup.js on the first run; click or Esc skips. */
 (() => {
 "use strict";
-const BEAT = 0.577, DROP = 8.48, MASTER = 0.7;      // ~104 BPM like the reference; the groove starts with the mark
+const BEAT = 0.577, DROP = 8.48, MASTER = 0.25;    // ~104 BPM like the reference; the groove starts with the mark
 const CUT = DROP + 17 * BEAT, SHIFT = 4 * BEAT;     // 18.29: the reference's cards bar (4 beats) is cut here
 const DUR = 25.6;
 const TW = (t) => CUT + (t - 19.8) * .4, TL = (t) => CUT + .04 + (t - 20.05) * .75;   // the wall's objects / letters, entering on the cut
@@ -760,7 +760,7 @@ async function mount(host, opt = {}) {
 }
 
 /* ====================== Dima's own soundtrack, if this machine has one (never shipped) ====================== */
-const TRACK_GAIN = 0.8;
+const TRACK_GAIN = 0.28;          // 2026-12-07: was 0.8 — "music is way too loud" (≈ −9 dB)
 async function Track(url) {
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC || !url) return null;

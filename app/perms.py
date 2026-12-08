@@ -14,7 +14,7 @@ import uuid
 
 from flask import Blueprint, jsonify, request
 
-from .common import SUP, read_json, write_json
+from .common import HOME, IS_WIN, SUP, open_path, read_json, write_json
 
 bp = Blueprint("perms", __name__)
 F = SUP / "perms.json"
@@ -24,6 +24,11 @@ PANES = {
     "mic": "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
     "notify": "x-apple.systempreferences:com.apple.preference.notifications",
 }
+if IS_WIN:      # 2026-12-07: the Mac panes made every switch fail and snap back on Windows; no Full Disk Access here
+    PANES = {"mic": "ms-settings:privacy-microphone", "notify": "ms-settings:notifications"}
+# a file only readable with Full Disk Access: tells the live state without waiting for a VG restart
+FDA_PROBES = (HOME / "Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies",
+              HOME / "Library/Safari/Bookmarks.plist", HOME / "Library/Application Support/com.apple.TCC/TCC.db")
 _probe: dict = {}
 
 
@@ -39,14 +44,38 @@ def notify_on() -> bool:
     return prefs().get("notify") is not False
 
 
+def _fda_live() -> str:
+    for f in FDA_PROBES:
+        if not f.exists():
+            continue
+        try:
+            with open(f, "rb") as h:
+                h.read(1)
+            return "ok"
+        except PermissionError:
+            return "denied"
+        except OSError:
+            continue
+    return "unknown"
+
+
 def disk_state() -> str:
     from . import vd
     s = vd.cookie_sync_state()
-    return "ok" if s == "ok" else "denied" if s == "denied" else "unknown"
+    if s == "ok":
+        return "ok"
+    live = _fda_live()
+    if live == "ok":
+        return "ok"
+    if prefs().get("disk_wait"):          # Settings opened, macOS applies it after VG restarts: keep the switch on
+        return "restart"
+    return "denied" if "denied" in (s, live) else "unknown"
 
 
 def state() -> dict:
     p = prefs()
+    if IS_WIN:
+        return {"win": True, "mic": p["mic"] or "ok", "notify": notify_on()}
     return {"disk": disk_state(), "mic": "probing" if _probe.get("on") else (p["mic"] or "unknown"),
             "notify": notify_on()}
 
@@ -77,10 +106,15 @@ def _mic_probe() -> None:
             f.unlink(missing_ok=True)
         _save(mic=res)
         _probe.clear()
+        if res == "unknown":             # macOS showed no prompt (asked before / helper didn't start): the settings page
+            try:
+                open_pane("mic")
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def open_pane(k: str) -> None:
-    subprocess.Popen(["open", PANES[k]])
+    open_path(PANES[k])
 
 
 @bp.get("/api/perms")
@@ -98,6 +132,10 @@ def api_perm_set(k: str):
     if act == "open":
         open_pane(k)
     elif k == "disk":                        # macOS has no prompt for Full Disk Access: only the settings page
+        _save(disk_wait=on)
+        open_pane(k)
+    elif k == "mic" and IS_WIN:              # Windows: no per-app prompt for desktop apps, only the privacy page
+        _save(mic="ok" if on else "denied")
         open_pane(k)
     elif k == "mic":
         from . import ve

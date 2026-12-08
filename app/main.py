@@ -34,14 +34,44 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+def _win_clipboard_text() -> str:
+    """CF_UNICODETEXT from the Windows clipboard (no console, no code pages)."""
+    import ctypes
+    from ctypes import wintypes
+    u32, k32 = ctypes.WinDLL("user32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
+    u32.OpenClipboard.argtypes, u32.OpenClipboard.restype = [wintypes.HWND], wintypes.BOOL
+    u32.GetClipboardData.argtypes, u32.GetClipboardData.restype = [wintypes.UINT], wintypes.HANDLE
+    k32.GlobalLock.argtypes, k32.GlobalLock.restype = [wintypes.HGLOBAL], ctypes.c_void_p
+    k32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    for _ in range(10):                               # another app may hold the clipboard for a moment
+        if u32.OpenClipboard(None):
+            break
+        time.sleep(0.03)
+    else:
+        return ""
+    try:
+        h = u32.GetClipboardData(13)                  # CF_UNICODETEXT
+        if not h:
+            return ""
+        p = k32.GlobalLock(h)
+        if not p:
+            return ""
+        try:
+            return ctypes.wstring_at(p)
+        finally:
+            k32.GlobalUnlock(h)
+    finally:
+        u32.CloseClipboard()
+
+
 class Api:
     # --- shared
     def paste(self):
         try:
             if IS_WIN:
-                return subprocess.run(["powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw"], capture_output=True,
-                                      text=True, encoding="utf-8", timeout=5,
-                                      creationflags=subprocess.CREATE_NO_WINDOW).stdout.rstrip("\r\n")
+                # 2026-12-07: `powershell Get-Clipboard` printed in the console code page, read back as UTF-8 -> pasted
+                # Russian text turned into «����». The clipboard's own Unicode text, straight from Windows.
+                return _win_clipboard_text()
             return subprocess.run(["pbpaste"], capture_output=True, text=True, timeout=3).stdout
         except Exception:
             return ""
@@ -148,7 +178,8 @@ class Api:
         if WINDOW is None:
             return None
         r = WINDOW.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=False, directory=str(Path.home() / "Downloads"),
-                                      file_types=("Обновление VG (*.vgupdate)", "Все файлы (*.*)"))
+                                      file_types=(("VG (*.exe;*.vgupdate)" if sys.platform == "win32"     # 2026-12-07:
+                                                   else "Обновление VG (*.vgupdate)"), "Все файлы (*.*)"))  # exe was hidden
         return str(r[0]) if r else None
 
     # --- chats from ChatGPT / Grok / Claude (app/chats_io.py): a file to import, a zip to export

@@ -238,6 +238,10 @@ def apply(meta: dict, payload: bytes) -> None:
     except Exception:
         rollback(backup)
         raise
+    try:              # the freshness stamp boot.py compares: an older VG.exe started later must not undo this update
+        (ROOT / "BUILD").write_text(time.strftime("%Y%m%d%H%M") + "\n")
+    except OSError:
+        pass
     log(f"[update] {version()} installed (backup {backup.name})")
     write_json(STATE_F, {**read_json(STATE_F, {}), "installed": {"version": new, "t": time.time()}})
     ST.update(pct=100)
@@ -376,6 +380,23 @@ def api_install():
         p = Path(path).expanduser()
         if not p.is_file():
             return jsonify({**state(), "ok": False, "error": "файл не найден"}), 404
+        if sys.platform == "win32" and p.suffix.lower() == ".exe":
+            # a new VG-x.y.z.exe picked as the update (2026-12-07): start it once we are gone — its boot.py refreshes
+            # the code in %APPDATA%\VG when its build is newer; data and models stay
+            ST.update(state="restarting", msg="Запускаю новую версию…")
+            env = relaunch_cmd()[1]
+            env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+            _spawn_win([str(p), "--vg-wait-pid", str(os.getpid())], env)
+
+            def bye():
+                try:
+                    import webview
+                    for w in list(webview.windows):
+                        w.destroy()
+                except Exception:  # noqa: BLE001
+                    os._exit(0)
+            threading.Timer(0.6, bye).start()
+            return jsonify(ok=True, **state())
         fn = p.read_bytes
     else:
         fn = _download

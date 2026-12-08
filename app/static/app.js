@@ -20,8 +20,13 @@ const MMETA = {
   vs: { name: "VS", title: "Перевод голоса" },
 };
 
+// «lite» (2026-12-07): Windows (WebView2 pays a lot for blur) and weaker machines — no animated / backdrop blur
+const LITE = /Windows/i.test(navigator.userAgent) || (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 4
+  || matchMedia("(prefers-reduced-motion: reduce)").matches;
+if (LITE) document.documentElement.classList.add("lite");
 const VG = window.VG = {
-  mode: "cc", modes: {}, $,                               // the app opens on the AI chat (LAI by default, see cc.py start())
+  lite: LITE,
+  mode: "cc", modes: {}, $,                              // the app opens on the AI chat (LAI by default, see cc.py start())
   esc: (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])),
   async api(path, body) {
     const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -156,14 +161,17 @@ VG.switchMode = function (m) {
   out.getAnimations().forEach(a => a.cancel());
   out.classList.add("leaving");
   const D = 64;
+  // Lag fix (2026-12-07): a full-screen blur re-rasterizes both views every frame — on Windows / weaker GPUs the
+  // switch stuttered. «Lite» machines get the same move with opacity + transform only (compositor-only, cheap).
+  const B = (px) => VG.lite ? {} : { filter: `blur(${px}px)` };
   const a1 = out.animate([
-    { opacity: 1, transform: "none", filter: "blur(0px)" },
-    { opacity: 0, transform: `translateX(${-dir * D}px) scale(.975)`, filter: "blur(10px)" }
+    { opacity: 1, transform: "none", ...B(0) },
+    { opacity: 0, transform: `translateX(${-dir * D}px) scale(.975)`, ...B(10) }
   ], { duration: 300, easing: "cubic-bezier(.4,0,.7,.2)", fill: "forwards" });
   a1.onfinish = () => { if (VG.mode !== from) { out.classList.remove("active", "leaving"); } a1.cancel(); };
   inn.animate([
-    { opacity: 0, transform: `translateX(${dir * D}px) scale(.975)`, filter: "blur(10px)" },
-    { opacity: 1, transform: "none", filter: "blur(0px)" }
+    { opacity: 0, transform: `translateX(${dir * D}px) scale(.975)`, ...B(10) },
+    { opacity: 1, transform: "none", ...B(0) }
   ], { duration: 560, delay: 90, easing: "cubic-bezier(.16,1,.3,1)", fill: "backwards" });
   VG.modes[m]?.onShow?.();
   syncDrawer(true);
@@ -219,7 +227,7 @@ async function activity() {
 /* ---------- drag & drop: routed to the current mode ---------- */
 window.onNativeDrop = (paths) => {
   VG.nativeDropAt = Date.now();
-  const upd = paths.find(p => /\.vgupdate$/i.test(p));        // an update file from Dima: install it, wherever it lands
+  const upd = paths.find(p => /\.vgupdate$/i.test(p) || /(^|[\\/])VG[^\\/]*\.exe$/i.test(p));   // update file / new VG exe
   if (upd) { VG.update.fromFile(upd); return; }
   const mod = VG.modes[VG.mode];
   if (mod?.onDrop) mod.onDrop(paths);
@@ -719,7 +727,11 @@ VG.update = {
     if (p) this.fromFile(p);
   },
   fromFile(path) {
-    if (!confirm("Установить обновление VG из файла?\n\n" + path.split("/").pop() + "\n\nVG проверит подпись разработчика, обновится и перезапустится. Твои данные и настройки останутся.")) return;
+    const name = path.split(/[\\/]/).pop();
+    const exe = /\.exe$/i.test(name);
+    if (!confirm("Установить обновление VG из файла?\n\n" + name + "\n\n" + (exe
+      ? "VG закроется и запустит эту версию. Твои данные, модели и настройки останутся."
+      : "VG проверит подпись разработчика, обновится и перезапустится. Твои данные и настройки останутся."))) return;
     VG.openSettings();
     this.install({ path });
   },
@@ -767,9 +779,49 @@ $("set-devList").addEventListener("click", async e => {
 VG.hub = {
   d: {}, devs: null, code: null,
   async load() {
-    const [g, o] = await Promise.all([VG.api("/api/hub").catch(() => ({})), VG.api("/api/hub/devices").catch(() => null)]);
-    this.d = g || {}; this.devs = o && o.ok ? o : null;
+    const [g, o, br, sy] = await Promise.all([VG.api("/api/hub").catch(() => ({})), VG.api("/api/hub/devices").catch(() => null),
+      VG.api("/api/bridge").catch(() => null), VG.api("/api/sync").catch(() => null)]);
+    this.d = g || {}; this.devs = o && o.ok ? o : null; this.br = br && br.ok ? br : null; this.sy = sy && sy.ok ? sy : null;
     this.render();
+  },
+  /* the working folder (app/sync.py): a folder here mirrors ~/sync on the server, both ways */
+  syncRow() {
+    const s = this.sy;
+    if (!s || !s.available) return "";
+    const ago = s.last ? Math.max(0, Math.round((Date.now() / 1000 - s.last) / 60)) : null;
+    const st = !s.on ? "Выключено. Включи — и эта папка будет одной и той же здесь и на сервере (там ~/sync)"
+      : s.busy ? "Синхронизирую…"
+      : s.error ? "Ошибка: " + VG.esc(s.error)
+      : ago === null ? "Сейчас синхронизирую" : `Синхронизировано ${ago ? ago + " мин назад" : "только что"} · файлов ${s.files}`;
+    return `<div class="srow" data-sync><div class="stx"><b>Рабочая папка</b>
+      <small>${VG.esc(s.dir)} ↔ сервер ~/sync</small><small>${st}</small></div>
+      <div class="sbtns"><button class="btn ghost" data-sync-pick>Папка…</button>${s.on ? `<button class="btn ghost" data-sync-open>Открыть</button><button class="btn ghost" data-sync-now>Сейчас</button>` : ""}
+      <label class="tg"><input type="checkbox" data-sync-sw${s.on ? " checked" : ""}><i></i></label></div></div>`;
+  },
+  async setSync(b) {
+    const r = await VG.api("/api/sync", b).catch(() => null);
+    if (r && r.ok) this.sy = r;
+    this.render();
+    if (b.on) { VG.toast("Рабочая папка включена: синхронизирую"); setTimeout(() => this.refreshSync(), 3000); }
+  },
+  async refreshSync() {
+    const r = await VG.api("/api/sync").catch(() => null);
+    if (r && r.ok) { this.sy = r; if (!$("settings").classList.contains("hidden")) this.render(); if (r.busy) setTimeout(() => this.refreshSync(), 2000); }
+  },
+  /* the bridge (app/bridge.py): Claude thinks on the server, works with files and programs of THIS computer */
+  bridgeRow() {
+    if (!this.br || !(this.devs || this.d.connected)) return "";
+    const on = !!this.br.on;
+    return `<div class="srow" data-bridge><div class="stx"><b>Claude работает на этом компьютере</b>
+      <small>${on ? `Claude на сервере видит файлы и запускает команды здесь (${VG.esc(this.br.name || "")}). Каждое действие видно в чате` : "Выключено: Claude видит только сервер. Включи, чтобы он работал с твоими файлами и программами"}</small></div>
+      <div class="sbtns"><label class="tg"><input type="checkbox" data-bridge-sw${on ? " checked" : ""}><i></i></label></div></div>`;
+  },
+  async setBridge(on) {
+    if (on && !confirm("Разрешить Claude на сервере работать на этом компьютере?\n\nОн сможет читать и менять файлы и запускать команды здесь — как ты сам. Все его действия будут видны в чате. Выключить можно в любой момент.")) { this.render(); return; }
+    const r = await VG.api("/api/bridge", { on }).catch(() => null);
+    if (r && r.ok) this.br = r;
+    this.render();
+    VG.toast(on ? "Готово: со следующего сообщения Claude работает на этом компьютере" : "Мост выключен");
   },
   render() {
     const box = $("set-hub"), gb = (b) => (b / 2 ** 30).toFixed(1).replace(".", ",") + " ГБ";
@@ -779,9 +831,10 @@ VG.hub = {
         ${this.code ? `<div class="hubcode"><code>${VG.esc(this.code)}</code><button class="btn ghost" data-copy>Копировать</button></div>` : ""}</div>
         <div class="sbtns"><button class="btn primary" data-code>Код</button></div></div>`;
       for (const x of this.devs.devices || []) {
-        const st = x.storage || {}, b = x.budget || {};
+        const st = x.storage || {}, b = x.budget || {}, f = x.five || {};
+        const pc = (v) => String(v ?? 0).replace(".", ",");
         h += `<div class="srow" data-id="${x.id}"><div class="stx"><b>${VG.esc(x.name)}</b>
-          <small>место ${gb(st.used || 0)} из ${gb(st.quota || 0)} · неделя ${String(b.spent ?? 0).replace(".", ",")}% из ${b.limit}%</small></div>
+          <small>место ${gb(st.used || 0)} из ${gb(st.quota || 0)}${f.limit ? ` · 5 ч ${pc(f.spent)}% из ${f.limit}%` : ""} · неделя ${pc(b.spent)}% из ${b.limit}%</small></div>
           <div class="sbtns"><button class="btn ghost" data-revoke>Отключить</button></div></div>`;
       }
     } else if (this.d.connected) {          // a paired device
@@ -793,7 +846,7 @@ VG.hub = {
       h += `<div class="srow"><div class="stx"><b>Claude Code на сервере</b><small>Есть код от владельца сервера? Подключись — Claude Code заработает здесь</small></div>
         <div class="sbtns"><button class="btn primary" data-pair>Подключиться по коду</button></div></div>`;
     }
-    box.innerHTML = h;
+    box.innerHTML = h + this.bridgeRow() + this.syncRow();
   },
   openPair() {
     $("pair-code").value = ""; $("pair-name").value = ""; $("pair-err").textContent = "";
@@ -803,7 +856,11 @@ VG.hub = {
   },
   async next() {
     $("pair-err").textContent = "";
+    const b = $("pair-next");
+    if (b.disabled) return;
+    b.disabled = true; b.textContent = "Проверяю…";            // the check can take a few seconds: show it was pressed
     const r = await VG.api("/api/hub/check", { code: $("pair-code").value }).catch(e => ({ ok: false, error: e.message }));
+    b.disabled = false; b.textContent = "Дальше";
     if (!r.ok) { $("pair-err").textContent = r.error || "Не получилось"; return; }
     $("pair-steps").classList.add("two");
     setTimeout(() => $("pair-name").focus(), 380);
@@ -819,8 +876,20 @@ VG.hub = {
     VG.setup?.refresh?.();
   },
 };
+$("set-hub").addEventListener("change", e => {
+  if (e.target.matches("[data-bridge-sw]")) VG.hub.setBridge(e.target.checked);
+  if (e.target.matches("[data-sync-sw]")) VG.hub.setSync({ on: e.target.checked });
+});
 $("set-hub").addEventListener("click", async e => {
   const t = e.target;
+  if (t.closest("[data-sync-pick]")) {
+    let d = null;
+    try { d = await window.pywebview.api.pick_folder(VG.hub.sy?.dir || null); } catch { d = null; }
+    if (d) VG.hub.setSync({ dir: d, on: true });
+    return;
+  }
+  if (t.closest("[data-sync-open]")) return VG.api("/api/sync/open", {});
+  if (t.closest("[data-sync-now]")) { VG.hub.sy.busy = true; VG.hub.render(); const r = await VG.api("/api/sync/now", {}).catch(() => null); if (r) VG.hub.sy = r; return VG.hub.render(); }
   if (t.closest("[data-pair]")) return VG.hub.openPair();
   if (t.closest("[data-code]")) {
     const r = await VG.api("/api/hub/code", {}).catch(err => ({ ok: false, error: err.message }));
@@ -859,12 +928,17 @@ VG.perms = {
     { k: "notify", t: "Уведомления", s: "Сообщить, когда всё готово или что-то сломалось",
       on: "Пришло тестовое уведомление? Если нет — нажми «Настройки» и включи «Редактор скриптов».", off: "" },
   ],
-  isOn(k) { const v = this.d[k]; return k === "notify" ? !!v : v === "ok" || v === "probing"; },
+  WIN: {      // Windows (2026-12-07): no Full Disk Access; mic and notifications live in Windows Settings
+    mic: { t: "Микрофон", s: "Голосовые команды и диктовка", on: "Открыл параметры Windows: включи доступ к микрофону для приложений.", off: "Открыл параметры Windows." },
+    notify: { t: "Уведомления", s: "Сообщить, когда всё готово или что-то сломалось", on: "", off: "" },
+  },
+  rows() { return this.d.win ? ["mic", "notify"].map(k => ({ k, ...this.WIN[k] })) : this.ROWS; },
+  isOn(k) { const v = this.d[k]; return k === "notify" ? !!v : v === "ok" || v === "probing" || v === "restart"; },
   status(k) {
     const v = this.d[k];
     if (k === "notify") return v ? "включены" : "выключены";
-    if (k === "mic" && this.d.mic_app === false) return "помощник не установлен";
-    return { ok: "разрешено", denied: "запрещено", probing: "ждёт ответа…" }[v] || "не проверено";
+    if (k === "mic" && this.d.mic_app === false && !this.d.win) return "помощник не установлен";
+    return { ok: "разрешено", denied: "запрещено", probing: "ждёт ответа…", restart: "включится после перезапуска VG" }[v] || "не проверено";
   },
   async load() { try { this.show(await VG.api("/api/perms")); } catch {} },
   show(d) {
@@ -872,7 +946,7 @@ VG.perms = {
     this.d = d || {};
     if (was === "probing" && this.d.mic === "denied") { this.hint.mic = "denied"; VG.api("/api/perms/mic", { action: "open" }); }
     if (was === "probing" && this.d.mic === "ok") this.hint.mic = "";
-    $("set-perms").innerHTML = this.ROWS.map(r => {
+    $("set-perms").innerHTML = this.rows().map(r => {
       const h = this.hint[r.k] ? r[this.hint[r.k]] || "" : "";
       return `<div class="srow sperm" data-k="${r.k}"><div class="stx"><b>${r.t}</b><small>${r.s} · <span class="sstate${this.isOn(r.k) ? " ok" : ""}">${this.status(r.k)}</span></small>
         ${h ? `<small class="phint">${VG.esc(h)}</small>` : ""}</div>

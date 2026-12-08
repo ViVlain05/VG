@@ -26,6 +26,14 @@ if IS_WIN and not getattr(subprocess.Popen, "_vg_safe_text", False):
         _popen_init(self, *a, **kw)
     subprocess.Popen.__init__ = _safe_init
     subprocess.Popen._vg_safe_text = True
+    # Windows (2026-12-07): urllib HTTPS failed with CERTIFICATE_VERIFY_FAILED on PCs whose store lacks the root
+    # (hub pairing «Дальше» did nothing). Python reads SSL_CERT_FILE for every default context -> certifi's bundle.
+    if not os.environ.get("SSL_CERT_FILE"):
+        try:
+            import certifi
+            os.environ["SSL_CERT_FILE"] = certifi.where()
+        except Exception:  # noqa: BLE001
+            pass
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = Path(__file__).resolve().parent / "static"
 if IS_WIN:                                   # Windows build (2026-12-06): %APPDATA%\VG, log next to the data

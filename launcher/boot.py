@@ -28,11 +28,21 @@ def stamp(p: Path) -> tuple:
     return v, rd("BUILD")
 
 
+def keep_code(b: tuple, c: tuple) -> bool:
+    """Keep the copy in the data folder? BUILD (yyyymmddHHMM, also written by every applied update) decides when both
+    have one: the newest code wins. Version numbers alone broke after the 2026-12-07 reset to 1.0.0 — an old 1.0.3 copy
+    looked «newer» than a fresh 1.0.1 exe and every new exe kept running the broken old code."""
+    if c == b:
+        return True
+    if b[1].isdigit() and c[1].isdigit():
+        return c[1] >= b[1]
+    return c[0] > b[0]
+
+
 def refresh() -> None:
     b, c = stamp(BUNDLED), stamp(CODE)
-    if (CODE / "app" / "main.py").exists() and (c[0] > b[0] or c == b):
-        return                                        # same build, or an update already brought a newer version
-    # (an update writes VERSION but not BUILD: same VERSION + another BUILD = a reinstalled VG.exe/.app -> refresh)
+    if (CODE / "app" / "main.py").exists() and keep_code(b, c):
+        return                                        # same build, or an update already brought newer code
     CODE.mkdir(parents=True, exist_ok=True)
     for item in BUNDLED.iterdir():
         dst = CODE / item.name

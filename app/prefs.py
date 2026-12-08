@@ -377,6 +377,13 @@ def _uv() -> str:
     for p in (os.environ.get("UV"), str(BIN / exe("uv")), "/opt/homebrew/bin/uv", "/usr/local/bin/uv", shutil.which("uv")):
         if p and Path(p).is_file() and os.access(p, os.X_OK):
             return str(p)
+    # No uv yet (a fresh Windows PC, VC turned on from the gear): fetch it the way the setup wizard does.
+    from . import setup
+    _set_job(msg="качаю установщик пакетов (uv)")
+    setup._install("uv", {"pct": 0, "msg": ""})
+    p = BIN / exe("uv")
+    if p.is_file():
+        return str(p)
     raise RuntimeError("не найден uv — нужен для окружения VC")
 
 
@@ -437,6 +444,15 @@ def _fake_install() -> None:
     _set_job(pct=100, msg="готово", state="done")
 
 
+def _win_msvc(uv: str, venv: Path) -> None:
+    """Windows (2026-12-07): torch's c10.dll needs the MSVC runtime, missing on a fresh PC (WinError 126 at «проверка»).
+    The msvc-runtime wheel puts the DLLs into the venv; torch\\lib is on torch's own DLL path, so a copy there is enough
+    — no admin rights, no vc_redist installer."""
+    from . import setup
+    _set_job(msg="библиотеки Visual C++")
+    setup.win_msvc(uv, venv_py(venv))
+
+
 def _real_install() -> None:
     _set_job(state="running", pct=4, msg="окружение Python 3.11", error=None)
     uv = _uv()
@@ -445,6 +461,8 @@ def _real_install() -> None:
         _run([uv, "venv", "--python", "3.11", str(venv)], "uv venv")
     _set_job(pct=12, msg="пакеты (torch, DeepFilterNet, Inworld)")
     _run([uv, "pip", "install", "--python", str(venv_py(venv)), *VC_WHEELS], "uv pip")
+    if IS_WIN:
+        _win_msvc(uv, venv)
     _set_job(pct=48, msg="DeepFilterNet3")
     models = vc_models()
     models.mkdir(parents=True, exist_ok=True)

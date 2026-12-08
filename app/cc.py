@@ -282,7 +282,8 @@ def public(s: dict) -> dict:
 
 
 def guest_limits() -> dict:
-    """Paired device: storage on the server (of its 10 GB), the 5-hour window (shared), its own weekly share."""
+    """Paired device: storage on the server (of its 10 GB), its own share of the 5-hour window (30 % by default, each
+    device separately — Dima, 2026-12-08) and its own weekly share (10 %). Each bar is 0–100 % of the device's share."""
     from . import hub
     m = hub.me_cached()
     out = {}
@@ -290,7 +291,12 @@ def guest_limits() -> dict:
         u, q = m["storage"]["used"], m["storage"]["quota"]
         out["storage"] = {"pct": round(100.0 * u / q, 1), "used": u, "quota": q}
     L = m.get("limits") or {}
-    if L.get("five_hour"):
+    f = m.get("five") or {}
+    if f.get("limit"):
+        res = f.get("resets") or (L.get("five_hour") or {}).get("resets")
+        sp = 0.0 if res and float(res) < time.time() else float(f.get("spent") or 0)
+        out["five_hour"] = {"pct": round(100.0 * sp / f["limit"], 1), "resets": res, "share": f["limit"], "spent": sp}
+    elif L.get("five_hour"):                             # an older server: the shared window, as before
         out["five_hour"] = L["five_hour"]
     b = m.get("budget") or {}
     if b.get("limit"):
@@ -307,6 +313,9 @@ def owner_limits() -> dict:
     """Owner's bars: the week shows his own spend (plan total minus the devices') against his 90%."""
     lim = dict(limits_now(), **owner_storage())
     w, dev = lim.get("seven_day"), lim.pop("devices_spent", None)
+    f, dev5 = lim.get("five_hour"), lim.pop("devices_spent5", None)
+    if dev5 and isinstance(f, dict) and f.get("resets"):      # the 5-hour bar: the owner's own part of the window
+        lim["five_hour"] = dict(f, pct=round(max(0.0, f["pct"] - dev5), 1))
     if dev is not None and isinstance(w, dict) and isinstance(w.get("pct"), (int, float)):   # only with a server
         own = round(max(0.0, w["pct"] - (dev or 0)), 1)
         lim["seven_day"] = dict(w, pct=round(100.0 * own / OWNER_CAP, 1), share=OWNER_CAP, spent=own)
@@ -330,17 +339,16 @@ def owner_storage() -> dict:
         def go():
             try:
                 from . import hub
-                d = hub._admin("/hub/admin/disk", timeout=60)
+                d = hub._admin("/hub/admin/disk", timeout=45)
                 v = {}
                 if d.get("used") is not None and d.get("free") is not None:
                     tot = d["used"] + d["free"]
                     v["storage"] = {"pct": round(100.0 * d["used"] / tot, 1) if tot else 0, "used": d["used"], "quota": tot}
-                for k in ("five_hour", "seven_day"):
-                    if (d.get("limits") or {}).get(k):
-                        v[k] = d["limits"][k]
+                remember_limits(d.get("limits") or {})   # limits_now() serves them from now on, even offline
                 try:                                      # what the paired devices took this week (not the owner's)
-                    v["devices_spent"] = sum(float((x.get("budget") or {}).get("spent") or 0)
-                                             for x in hub.devices().get("devices") or [])
+                    dl = hub.devices().get("devices") or []
+                    v["devices_spent"] = sum(float((x.get("budget") or {}).get("spent") or 0) for x in dl)
+                    v["devices_spent5"] = sum(float((x.get("five") or {}).get("spent") or 0) for x in dl)
                 except Exception as e:  # noqa: BLE001
                     log("[cc] owner devices:", e)
                 _ost["v"] = v
@@ -461,7 +469,11 @@ TOOL_WORDS = {"Read": "Читаю", "Write": "Пишу", "Edit": "Правлю",
               "PowerShell": "Запускаю", "Glob": "Ищу файлы", "Grep": "Ищу в файлах", "WebFetch": "Открываю",
               "WebSearch": "Ищу в интернете", "Task": "Подзадача", "TodoWrite": "Обновляю план",
               "Skill": "Читаю скилл", "Memory": "Запоминаю", "History": "Вспоминаю чаты", "Rules": "Запоминаю правило",
-              "Persona": "Обновляю персонализацию"}
+              "Persona": "Обновляю персонализацию",
+              # the bridge (app/bridge.py): Claude on the server, hands on the user's own computer
+              "mcp__vg__run": "У тебя на компьютере", "mcp__vg__read_file": "Читаю у тебя",
+              "mcp__vg__write_file": "Пишу у тебя", "mcp__vg__list_dir": "Смотрю папку у тебя",
+              "mcp__vg__upload_to_server": "Забираю файл на сервер", "mcp__vg__send_to_computer": "Отдаю файл тебе"}
 
 
 CTX_WINDOW = {m: 1_000_000 for m in MODELS}     # fallback; the result event's modelUsage.contextWindow wins
@@ -599,11 +611,28 @@ def note_limits(info: dict) -> dict:
 
 
 def limits_now() -> dict:
-    """Limits for the UI; a window whose reset time has passed is dropped (Claude Code does the same)."""
+    """Limits for the UI. A window whose reset time has passed shows 0 % (it really is empty until the next turn) —
+    the bars stay instead of vanishing (Dima, 2026-12-08: «лимит просто пропал»)."""
     cur = read_json(LIMITS, {}) or {}
     now = time.time()
-    return {k: v for k, v in cur.items() if k in ("five_hour", "seven_day") and isinstance(v, dict)
-            and not (v.get("resets") and float(v["resets"]) < now)}
+    out = {}
+    for k in ("five_hour", "seven_day"):
+        v = cur.get(k)
+        if isinstance(v, dict) and isinstance(v.get("pct"), (int, float)):
+            out[k] = {"pct": 0.0, "resets": None} if v.get("resets") and float(v["resets"]) < now else dict(v)
+    return out
+
+
+def remember_limits(lim: dict) -> None:
+    """Exact plan numbers from the server (hub) -> cc/limits.json, so they survive a restart / the server going away."""
+    got = {k: {"pct": float(v["pct"]), "resets": v.get("resets")} for k, v in (lim or {}).items()
+           if k in ("five_hour", "seven_day") and isinstance(v, dict) and isinstance(v.get("pct"), (int, float))}
+    if got:
+        cur = read_json(LIMITS, {}) or {}
+        cur.update(got)
+        cur["ts"] = time.time()
+        CC.mkdir(parents=True, exist_ok=True)
+        write_json(LIMITS, cur)
 
 
 def _collect_io(ev: dict, io: list[str], cap: int = 200) -> None:
@@ -929,9 +958,59 @@ def import_pending() -> None:
         log("[cc] import failed:", e)
 
 
+WAIT_EVERY = 10.0         # how often a message parked on «Жду VPN …» checks again (Dima, 2026-12-08)
+_wait_th: dict = {"t": None}
+
+
+def _wait_ready(kind: str) -> bool:
+    """vm_vpn: Windows runs and exits through CA/US (checked inside Windows); pc_vpn: the PC's sandbox VPN is up."""
+    if kind == "vm_vpn":
+        from . import ve_llm
+        vm = ve_llm.vm_pick() or {}
+        return vm.get("state") == "running" and ve_llm.gate(force=False, vm=vm["name"])[0]
+    if kind == "pc_vpn":
+        from . import pc_remote
+        h = pc_remote.health(max_age=8)
+        return bool(h.get("online") and (h.get("cc") or {}).get("ok"))
+    return False
+
+
+def _wait_loop() -> None:
+    """Messages parked until a VPN is there (chat["wait"]): sent as soon as it is. Claude never starts before."""
+    while True:
+        time.sleep(WAIT_EVERY)
+        try:
+            parked = [c for c in load()["chats"] if c.get("wait") and c.get("status") == "waiting_backend"
+                      and c.get("pending") and not c.get("archived")]
+            ready: dict[str, bool] = {}
+            for c in parked:
+                k = c["wait"]
+                if k not in ready:
+                    try:
+                        ready[k] = _wait_ready(k)
+                    except Exception as e:  # noqa: BLE001
+                        log("[cc] wait check:", k, e)
+                        ready[k] = False
+                t = _running.get(c["id"])
+                if ready[k] and not (t and t.is_alive()):
+                    log("[cc] VPN is there, sending", c["id"], k)
+                    _update_chat(c["id"], lambda x: x.update(wait=None))
+                    start_turn(c["id"])
+        except Exception as e:  # noqa: BLE001
+            log("[cc] wait loop:", e)
+
+
+def _ensure_waiter() -> None:
+    t = _wait_th["t"]
+    if not (t and t.is_alive()):
+        _wait_th["t"] = threading.Thread(target=_wait_loop, name="cc-wait", daemon=True)
+        _wait_th["t"].start()
+
+
 def start() -> None:
     import_pending()
     threading.Thread(target=_ops_loop, name="cc-ops", daemon=True).start()
+    _ensure_waiter()
     try:
         from . import ve_guard
         ve_guard.boot()            # a kill-switch trip left over from the last run: keep watching for CA, then restore
@@ -1336,6 +1415,9 @@ def api_send():
             return jsonify(ok=False, error=over)
     msgs = messages(c["id"])
     msg = {"id": _id("m"), "role": "user", "text": text, "files": files, "ts": now}
+    rp = make_reply(msgs, b.get("reply"))
+    if rp:
+        msg["reply"] = rp
     if c.get("limit_hit") and not files and CONTINUE_WORD.match(text or ""):
         msg["kind"] = "continue"       # typed «продолжай» after the LAI step limit = the «Продолжить» button
     msgs.append(msg)
@@ -1373,6 +1455,12 @@ def api_chat_action(cid, action):
         queue_ops([c], action)
     elif action == "delete":
         queue_ops(_drop_chats(s, {cid}), "delete")
+    elif action == "edit":         # one of the user's messages, edited: the rest goes, it is sent again
+        try:
+            c = edit_message(cid, str(b.get("mid") or ""), b.get("text"))
+        except ValueError as e:
+            return jsonify(ok=False, error=str(e))
+        return jsonify(ok=True, chat=c, messages=msgs_out(c, messages(cid)), **public(load()))
     elif action == "continue" and engine_of(c) == "local":   # LAI: the step limit ran out -> fresh budget, same history
         if not c.get("limit_hit"):
             return jsonify(ok=False, error="Нечего продолжать")
@@ -1923,10 +2011,114 @@ def _update_chat(cid: str, fn) -> dict | None:
         return c
 
 
+REPLY_SHOW = 280          # what the bubble shows of the message being answered
+REPLY_QUOTE = 4000        # what the AI gets of it
+REHIST_MAX = 60000        # an edited message re-sends the conversation before it (fresh session), capped
+
+
+def make_reply(msgs: list[dict], r) -> dict | None:
+    """{id, quote?} from the composer -> the stored reply: whose message, a short excerpt, the selected fragment."""
+    if not isinstance(r, dict):
+        return None
+    m = next((x for x in msgs if x.get("id") == r.get("id")), None)
+    quote = str(r.get("quote") or "").strip()[:REPLY_QUOTE]
+    if not m and not quote:
+        return None
+    src = quote or str((m or {}).get("text") or "")
+    out = {"id": (m or {}).get("id"), "role": (m or {}).get("role") or "assistant",
+           "text": re.sub(r"\s+", " ", src).strip()[:REPLY_SHOW]}
+    if quote:
+        out["quote"] = quote
+    return out
+
+
+def compose(c: dict | None, msg: dict | None) -> dict | None:
+    """What the AI actually gets for a user message (the bubble keeps only what was typed):
+    • a reply / a selected fragment -> quoted above the text;
+    • the first turn after an edit (chat["rehist"]) -> the conversation before it, since the edit starts a fresh session."""
+    if not msg or not c:
+        return msg
+    text = msg.get("text") or ""
+    r = msg.get("reply")
+    if isinstance(r, dict):
+        full = r.get("quote")
+        if not full and r.get("id"):
+            full = next((str(m.get("text") or "") for m in messages(c["id"]) if m.get("id") == r["id"]), "")
+        full = (full or r.get("text") or "")[:REPLY_QUOTE]
+        if full:
+            whose = "твоё сообщение" if r.get("role") == "assistant" else "своё прошлое сообщение"
+            part = "фрагмент из ответа" if r.get("quote") and r.get("role") == "assistant" else \
+                "фрагмент" if r.get("quote") else whose
+            q = "\n".join("> " + ln for ln in full.splitlines())
+            text = f"(Отвечаю на {part}:)\n{q}\n\n{text}"
+    if c.get("rehist") and not c.get("session_id"):
+        prev = []
+        for m in messages(c["id"]):
+            if m.get("id") == msg.get("id"):
+                break
+            if m.get("role") in ("user", "assistant") and (m.get("text") or "").strip():
+                prev.append(("Пользователь: " if m["role"] == "user" else "Ты: ") + m["text"])
+        hist = "\n\n".join(prev)
+        if len(hist) > REHIST_MAX:
+            hist = "…\n" + hist[-REHIST_MAX:]
+        if hist:
+            text = (f"Продолжение нашего разговора (сообщение ниже пользователь отредактировал). Переписка до него:\n\n"
+                    f"<history>\n{hist}\n</history>\n\nСообщение:\n{text}")
+        _update_chat(c["id"], lambda x: x.pop("rehist", None))
+    return {**msg, "text": text} if text != (msg.get("text") or "") else msg
+
+
+def edit_message(cid: str, mid: str, text: str) -> dict:
+    """Edit one of the user's messages: everything from it on goes, the new text is sent again in a fresh session that
+    gets the conversation before it (compose). Not while the AI is working."""
+    text = str(text or "").strip()
+    with _lock:
+        s = load()
+        c = _chat(s, cid)
+        if not c:
+            raise ValueError("Чат не найден")
+        t = _running.get(cid)
+        if (t and t.is_alive()) or c.get("status") == "running":
+            raise ValueError("Подожди, пока ИИ закончит ответ (или останови его)")
+        msgs = messages(cid)
+        i = next((k for k, m in enumerate(msgs) if m.get("id") == mid and m.get("role") == "user"), None)
+        if i is None:
+            raise ValueError("Сообщение не найдено")
+        old = msgs[i]
+        if not text and not old.get("files"):
+            raise ValueError("Пустое сообщение")
+        now = time.time()
+        new = {"id": _id("m"), "role": "user", "text": text, "files": old.get("files") or [], "ts": now, "edited": True}
+        if old.get("reply") and any(m.get("id") == old["reply"].get("id") for m in msgs[:i]) or \
+                (old.get("reply") or {}).get("quote"):
+            new["reply"] = old["reply"]
+        msgs = msgs[:i] + [new]
+        save_messages(cid, msgs)
+        had = bool(c.get("session_id")) or engine_of(c) == "local"
+        c.update(session_id=None, pending=new["id"], updated=now, status="waiting_backend", status_text=_waiting(c),
+                 error=None)
+        for k in ("question", "plan", "limit_hit", "interrupted"):
+            c.pop(k, None)
+        if had and i > 0:
+            c["rehist"] = True
+        save(s)
+    if engine_of(c) == "local":
+        try:
+            from . import local_agent
+            local_agent.save_transcript(cid, [])
+        except Exception as e:  # noqa: BLE001
+            log("[cc] local transcript reset:", e)
+    log("[cc] message edited", cid, mid)
+    if AUTO_RUN:
+        start_turn(cid)
+    return c
+
+
 def _with_history(c: dict | None, msg: dict | None) -> dict | None:
-    """A chat imported from ChatGPT / Grok / Claude (app/chats_io.py): its first turn here carries the old conversation."""
+    """A chat imported from ChatGPT / Grok / Claude (app/chats_io.py): its first turn here carries the old conversation.
+    Then replies / quotes / an edit (compose)."""
     from . import chats_io
-    return chats_io.with_history(c, msg)
+    return compose(c, msg if (c or {}).get("rehist") else chats_io.with_history(c, msg))
 
 
 def _prompt_for(msg: dict) -> str:
@@ -1966,10 +2158,10 @@ def run_turn(cid: str, timeout: float = 3600) -> str:
     run = new_run()
     run["action"] = "Начинает"
     _update_chat(cid, lambda x: x.update(status="running", status_text="", run=run, pending=None, error=None))
-    ok, cc_ = ve_llm.gate(force=True)                  # last look right before launching
+    ok, cc_ = ve_llm.gate(force=True, vm=vm["name"])   # last look right before launching
     if not ok:
         _update_chat(cid, lambda x: x.update(status="waiting_backend", status_text=WAITING, pending=msg["id"]))
-        raise ve_llm.VpnBlocked("Mac", cc_)
+        raise ve_llm.VpnBlocked("Windows" if ve_llm.where() == "vm" else "Mac", cc_)
     from . import ve_guard
     box = {}
     t0 = time.time()
@@ -2054,6 +2246,9 @@ def run_turn(cid: str, timeout: float = 3600) -> str:
 
 class PcError(RuntimeError):
     pass
+
+
+_pc_kick: dict = {"t": 0.0}
 
 
 def _pick_device(want: str | None = None) -> str:
@@ -2150,6 +2345,27 @@ def pc_put(cid: str, p: Path, timeout: float = 1800) -> None:
                       else "Нет связи с компом (ssh)")
 
 
+def _sync_before(cid: str, run: dict, prompt: str) -> str:
+    """The working folder (app/sync.py): bring the user's new files up before Claude starts; tell Claude where it is."""
+    from . import sync
+    if not sync.enabled():
+        return prompt
+    run["action"] = "Синхронизирую рабочую папку"
+    _update_chat(cid, lambda x: x.update(status="running", status_text="", run=dict(run), pending=None, error=None))
+    sync.run_once("before turn")
+    note = sync.prompt_note()
+    return f"{note}\n\n{prompt}" if note else prompt
+
+
+def _sync_after() -> None:
+    try:
+        from . import sync
+        if sync.enabled():
+            sync.kick()                      # what Claude made in ~/sync comes down right away
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def run_turn_pc(cid: str, timeout: float = 3600) -> str:
     """The chat's pending message to Claude Code on the home PC: ssh pc -> WSL sandbox vgclaude -> vgcc-turn, which runs
     `claude -p --output-format stream-json` behind the PC's own VPN + kill switch (no Mac VPN gate, no VM). Files of
@@ -2162,11 +2378,23 @@ def run_turn_pc(cid: str, timeout: float = 3600) -> str:
     if not msg:
         raise PcError("сообщение не найдено")
     h = pc_remote.health(max_age=5)
+
+    def park(why: str) -> str:              # the message waits; _wait_loop sends it once the PC's VPN is up
+        _update_chat(cid, lambda x: x.update(status="waiting_backend", status_text=why, wait="pc_vpn"))
+        _ensure_waiter()
+        log("[cc] pc turn parked:", cid, why)
+        return ""
     if not h.get("online"):
-        raise PcError("Комп не в сети")
+        return park("Жду: комп не в сети")
     cc_ = h.get("cc") or {}
     if not cc_.get("ok"):
-        raise PcError("VPN на компе выключен — Claude Code там не запустится")
+        if time.time() - _pc_kick.get("t", 0) > 120:     # ask the PC to bring its VPN up now (ccnet.ps1 reconnect)
+            _pc_kick["t"] = time.time()
+            try:
+                pc_remote.cc_reconnect()
+            except Exception as e:  # noqa: BLE001
+                log("[cc] pc vpn reconnect:", e)
+        return park("Жду VPN на компе — переподключаю")
     paths = [Path(f) for f in msg.get("files") or [] if Path(f).is_file()]
     check_pc_files(paths)
     run = new_run()
@@ -2177,17 +2405,35 @@ def run_turn_pc(cid: str, timeout: float = 3600) -> str:
         pc_put(cid, p)
         files.append({"name": p.name, "uploaded": True})
     cmd, _env = build_command(c)
-    req = {"cid": cid, "args": cmd[1:], "prompt": msg.get("text") or "", "files": files}
+    req = {"cid": cid, "args": cmd[1:], "prompt": _sync_before(cid, run, msg.get("text") or ""), "files": files}
+    from . import bridge
+    bri = bridge.info()
+    if bri:
+        req["bridge"] = bri
     run["action"] = "Начинает"
     _update_chat(cid, lambda x: x.update(status="running", status_text="", run=run, pending=None, error=None))
     t0 = time.time()
     p = subprocess.Popen(PC_SSH, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     _pc_procs[cid] = p
+    wlock = threading.Lock()
+
+    def answer(a: dict) -> None:          # bridge answers: one JSON line each on the turn's stdin (vgbridge-relay.js)
+        with wlock:
+            p.stdin.write((json.dumps({"bridge": a}, ensure_ascii=False) + "\n").encode("utf-8"))
+            p.stdin.flush()
+
+    def upload(fp: Path) -> str:
+        pc_put(cid, fp)
+        return fp.name
+    bs = bridge.Session(answer, upload) if bri else None
 
     def feed():
         try:
-            p.stdin.write(json.dumps(req, ensure_ascii=False).encode("utf-8"))
-            p.stdin.close()
+            with wlock:
+                p.stdin.write((json.dumps(req, ensure_ascii=False) + "\n").encode("utf-8"))
+                p.stdin.flush()
+            if not bri:
+                p.stdin.close()
         except OSError:
             pass
     threading.Thread(target=feed, daemon=True).start()
@@ -2201,6 +2447,8 @@ def run_turn_pc(cid: str, timeout: float = 3600) -> str:
             try:
                 ev = json.loads(raw.decode("utf-8", "replace"))
             except ValueError:
+                continue
+            if bs and bs.handle(ev):
                 continue
             with _lock:
                 s2 = load()
@@ -2217,6 +2465,10 @@ def run_turn_pc(cid: str, timeout: float = 3600) -> str:
     finally:
         killer.cancel()
         _pc_procs.pop(cid, None)
+        try:
+            p.stdin.close()
+        except OSError:
+            pass
     now = time.time()
     etxt = "".join(err).strip()
     if rc in (42, 43) or "VPN упал" in etxt:
@@ -2269,7 +2521,13 @@ def run_turn_hub(cid: str, timeout: float = 3600) -> str:
     cmd, _env = build_command(c)
     proj = _proj(load(), c.get("project"))
     req = {"cid": cid, "project": (proj or {}).get("name") if (proj or {}).get("hub") else "", "args": cmd[1:],
-           "prompt": msg.get("text") or "", "files": names}
+           "prompt": _sync_before(cid, run, msg.get("text") or ""), "files": names}
+    from . import bridge
+    bri = bridge.info()
+    bs = None
+    if bri:                      # Claude there, hands here: its calls come in the stream, answers go back by POST
+        req["bridge"] = bri
+        bs = bridge.Session(lambda a: hub.bridge_answer(cid, a), upload=lambda p: hub.put(cid, p).get("name") or p.name)
     run["action"] = "Начинает"
     _update_chat(cid, lambda x: x.update(status="running", status_text="", run=run, pending=None, error=None))
     t0 = time.time()
@@ -2278,6 +2536,8 @@ def run_turn_hub(cid: str, timeout: float = 3600) -> str:
         for ev in hub.turn(req, timeout):
             if ev.get("type") == "vg_hub_error":
                 err = ev.get("message") or "Claude на сервере не ответил"
+                continue
+            if bs and bs.handle(ev):
                 continue
             with _lock:
                 s2 = load()
@@ -2344,6 +2604,8 @@ def start_turn(cid: str) -> bool:
                 log("[cc] hub turn failed:", e)
                 _update_chat(cid, lambda x: x.update(status="error", status_text=str(e)[:300])
                              if x.get("status") in ("running", "waiting_backend") else None)
+            finally:
+                _sync_after()
         t = threading.Thread(target=go_hub, daemon=True)
         _running[cid] = t
         t.start()
@@ -2356,6 +2618,8 @@ def start_turn(cid: str) -> bool:
                 log("[cc] pc turn failed:", e)
                 _update_chat(cid, lambda x: x.update(status="error", status_text=str(e)[:300])
                              if x.get("status") in ("running", "waiting_backend") else None)
+            finally:
+                _sync_after()
         t = threading.Thread(target=go_pc, daemon=True)
         _running[cid] = t
         t.start()
@@ -2395,8 +2659,17 @@ def start_turn(cid: str) -> bool:
             log("[cc] turn cut by the VPN kill-switch", cid)
         except ve_llm.VpnBlocked as e:
             log("[cc] turn waits for the country gate:", e)
-            _update_chat(cid, lambda x: x.update(status="waiting_backend",
-                                                 status_text=f"Ждёт: {ve_llm.vpn_word()} ({e.where}: {e.country or '?'})"))
+            txt = (f"Жду VPN в виртуалке ({'/'.join(ve_llm.allowed())}" + (f", сейчас {e.country})" if e.country else ")")
+                   if ve_llm.where() == "vm" else f"Ждёт: {ve_llm.vpn_word()} ({e.where}: {e.country or '?'})")
+            _update_chat(cid, lambda x: x.update(status="waiting_backend", status_text=txt, wait="vm_vpn"))
+        except ve_llm.LlmError as e:
+            log("[cc] turn failed:", e)
+            if "не запущена" in str(e):              # Windows is off: the message waits for it (never booted by VG)
+                _update_chat(cid, lambda x: x.update(status="waiting_backend", status_text="Жду: Windows не запущена",
+                                                     wait="vm_vpn"))
+            else:
+                _update_chat(cid, lambda x: x.update(status="error", status_text=str(e)[:300]) if x.get("status") == "running"
+                             else x.update(status_text=str(e)[:300]))
         except Exception as e:  # noqa: BLE001
             log("[cc] turn failed:", e)
             _update_chat(cid, lambda x: x.update(status="error", status_text=str(e)[:300]) if x.get("status") == "running"

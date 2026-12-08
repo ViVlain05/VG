@@ -355,7 +355,7 @@ function renderOpts() {
   // device: «Авто» / Комп / Этот Mac (Settings → Устройства); a started chat shows where it lives
   const D = S.devices || {}, many = (D.devices || []).length > 1;
   $("dev").classList.toggle("hidden", loc || gk || !many);
-  const dn = (id) => id === "auto" ? "Авто" : id === "pc" ? "Комп" : "Mac";
+  const dn = (id) => id === "auto" ? "Авто" : id === "pc" ? "Сервак" : "Виртуалка";
   $("devName").textContent = c ? dn(c.device || "mac") : dn((D.route || {}).cc || "auto");
   $("dev").classList.toggle("fixed", !!c);
   const ultra = !loc && !gk && (c ? !!c.ultra : !!st.ultra);
@@ -370,13 +370,19 @@ function openMenu(btn, html, onPick, at) {
   closeMenu();
   const m = $("menu"); m.innerHTML = html; m.className = "cc-menu" + (at?.cls ? " " + at.cls : "");
   menuFor = btn; if (!at) btn.classList.add("open");
-  const mh = m.offsetHeight, mw = m.offsetWidth;
+  // a small window (Dima, 2026-12-08): the menu never runs past the window — it gets the larger side and scrolls inside
+  m.style.maxHeight = ""; m.style.overflowY = "auto";
+  let mh = m.offsetHeight; const mw = m.offsetWidth, H = window.innerHeight;
   if (at) {
-    m.style.top = Math.max(10, Math.min(window.innerHeight - mh - 10, at.y + 2)) + "px";
+    if (mh > H - 20) { m.style.maxHeight = (H - 20) + "px"; mh = H - 20; }
+    m.style.top = Math.max(10, Math.min(H - mh - 10, at.y + 2)) + "px";
     m.style.left = Math.max(10, Math.min(window.innerWidth - mw - 10, at.x + 2)) + "px";
   } else {
     const r = btn.getBoundingClientRect();
-    const up = r.top - mh - 8 > 10;
+    const above = r.top - 16, below = H - r.bottom - 16;
+    const up = mh <= above || (mh > below && above > below);
+    const room = up ? above : below;
+    if (mh > room) { m.style.maxHeight = Math.max(120, room) + "px"; mh = Math.max(120, room); }
     m.style.top = (up ? r.top - mh - 6 : r.bottom + 6) + "px";
     m.style.left = Math.max(10, Math.min(window.innerWidth - mw - 10, r.left)) + "px";
   }
@@ -408,13 +414,13 @@ function folderMenu() {
 }
 function devMenu() {
   const c = cur && chatOf(cur);
-  if (c) { toast("Чат остаётся там, где начат" + (c.device === "pc" ? " — на компе" : " — на этом Mac") + ". Для другого — «Новый чат»"); return; }
+  if (c) { toast("Чат остаётся там, где начат" + (c.device === "pc" ? " — на серваке" : " — в виртуалке") + ". Для другого — «Новый чат»"); return; }
   const D = S.devices || {}, now = (D.route || {}).cc || "auto";
   const st = (id) => (((D.devices || []).find(d => d.id === id) || {}).modes || {}).cc || {};
   const row = (v, name, note) => `<button class="mi${now === v ? " on" : ""}" data-v="${v}"><span class="tx">${name}<small>${esc(note)}</small></span>${I.ok}</button>`;
   let html = '<div class="mh">Где работает Claude Code</div>';
-  html += row("auto", "Авто", "первое свободное по порядку из настроек: " + (D.order || []).map(d => d === "pc" ? "комп" : "Mac").join(" → "));
-  (D.devices || []).forEach(d => { const s = st(d.id); html += row(d.id, d.id === "pc" ? "Комп" : "Этот Mac", s.ok ? (s.free ? s.note : s.note + " · занят") : s.note); });
+  html += row("auto", "Авто", "первое свободное по порядку из настроек: " + (D.order || []).map(d => d === "pc" ? "сервак" : "виртуалка").join(" → "));
+  (D.devices || []).forEach(d => { const s = st(d.id); html += row(d.id, d.id === "pc" ? "Сервак" : "Виртуалка", s.ok ? (s.free ? s.note : s.note + " · занят") : s.note); });
   openMenu($("dev"), html, async (v) => apply(await api("/api/settings", { device: v })));
 }
 function pickMenu(btn, items, curV, key) {
@@ -648,7 +654,7 @@ function workHtml(c) {
   if (!has) {      // nothing from Claude yet (e.g. waiting for the backend): just the star and the status
     const line = c.status === "error" ? (c.status_text || "Ошибка") : c.status === "waiting_backend" ? (c.status_text || "Ожидает подключения Claude Code") : (run.action || c.status_text || "Работает");
     return `<div class="cc-work idle${c.status === "error" ? " err" : ""}"><div class="top"><span class="tog">${I.spark}</span><span class="act">${esc(line)}</span></div>
-      ${c.status === "waiting_backend" && engineOf(c) === "claude" ? '<div class="sub">Сообщение сохранено · отправлю, когда Claude Code в Windows будет готов</div>' : ""}
+      ${c.status === "waiting_backend" && engineOf(c) === "claude" ? `<div class="sub">Сообщение сохранено · ${c.wait === "pc_vpn" ? "отправлю сам, как только на серваке поднимется VPN" : c.wait === "vm_vpn" ? "отправлю сам, как только в виртуалке включится VPN CA/US" : c.device === "hub" ? "отправлю на сервер" : "отправлю, когда Claude Code будет готов"}</div>` : ""}
       ${c.status === "running" && engineOf(c) === "local" && /Запускаю модель/.test(run.action || "") ? '<div class="sub">Local AI загружается в память — обычно до минуты</div>' : ""}${ctxHtml(c)}</div>`;
   }
   const pct = Math.round(run.pct), todos = run.todos || [];
@@ -707,21 +713,129 @@ function mediaCard(f, key) {
   return el;
 }
 let convFor = null;
+/* replies, quotes, edits (Dima, 2026-12-07): any chat, any AI. reply = {id, role, text, quote?} waits above the input;
+   editing = the id of the user's message being rewritten in place. */
+let reply = null, editing = null;
+const I_REPLY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 8L5 12.5l5 4.5"/><path d="M5.5 12.5H14a5 5 0 0 1 5 5V19"/></svg>';
+const I_COPY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="8.5" width="11" height="11" rx="2.2"/><path d="M15.5 8.5V6.7a2.2 2.2 0 0 0-2.2-2.2H6.7a2.2 2.2 0 0 0-2.2 2.2v6.6a2.2 2.2 0 0 0 2.2 2.2h1.8"/></svg>';
+function rqHtml(r) {
+  if (!r) return "";
+  const who = r.quote ? "Фрагмент" : r.role === "assistant" ? "Ответ ИИ" : "Твоё сообщение";
+  return `<div class="cc-rq" data-goto="${esc(r.id || "")}">${I_REPLY}<span><b>${who}</b> ${esc(r.text || "")}</span></div>`;
+}
+function setReply(r) {
+  reply = r;
+  const b = $("reply");
+  b.classList.toggle("hidden", !r);
+  b.innerHTML = r ? rqHtml(r) + `<button type="button" class="x" title="Убрать">${I.del}</button>` : "";
+  if (r) { b.querySelector(".x").onclick = () => setReply(null); setTimeout(() => $("text").focus(), 30); }
+}
+function msgActs(m) {
+  const user = m.role === "user", busy = (() => { const c = cur && chatOf(cur); return c && c.status === "running"; })();
+  return `<div class="cc-acts">` +
+    `<button type="button" data-act="reply" title="Ответить на это сообщение">${I_REPLY}</button>` +
+    (user && !busy && m.kind !== "answer" ? `<button type="button" data-act="edit" title="Изменить и отправить заново">${I.pen}</button>` : "") +
+    (m.text ? `<button type="button" data-act="copy" title="Скопировать текст">${I_COPY}</button>` : "") + `</div>`;
+}
+function copyText(t) {
+  if (window.pywebview?.api?.copy) window.pywebview.api.copy(t); else navigator.clipboard?.writeText(t);
+  toast("Скопировано");
+}
+async function saveEdit(m, val) {
+  const r = await api(`/api/chat/${cur}/edit`, { mid: m.id, text: val });
+  if (!r.ok) { toast(r.error); return; }
+  editing = null;
+  S = { settings: r.settings, projects: r.projects, chats: r.chats, limits: r.limits, local: r.local || S.local, engines: r.engines || S.engines, devices: r.devices || S.devices, grok: r.grok || S.grok, codex: r.codex || S.codex };
+  msgs = r.messages || [];
+  renderConv(); renderTree(); poll();
+}
+function wireMsg(el, m) {
+  el.dataset.mid = m.id;
+  el.querySelectorAll("[data-act]").forEach(b => b.onclick = (e) => {
+    e.stopPropagation();
+    const a = b.dataset.act;
+    if (a === "reply") setReply({ id: m.id, role: m.role, text: (m.text || "").replace(/\s+/g, " ").slice(0, 280) });
+    else if (a === "copy") copyText(m.text || "");
+    else if (a === "edit") { editing = m.id; renderConv(); }
+  });
+  const rq = el.querySelector(".cc-rq[data-goto]");
+  if (rq) rq.onclick = () => {
+    const t = rq.dataset.goto && $("conv").querySelector(`[data-mid="${CSS.escape(rq.dataset.goto)}"]`);
+    if (t) { t.scrollIntoView({ behavior: "smooth", block: "center" }); t.classList.add("flash"); setTimeout(() => t.classList.remove("flash"), 1200); }
+  };
+  if (editing === m.id) {
+    const ta = el.querySelector("textarea.cc-edit");
+    const fit = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 320) + "px"; };
+    fit(); ta.addEventListener("input", fit);
+    setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }, 20);
+    el.querySelector("[data-ed=cancel]").onclick = () => { editing = null; renderConv(); };
+    el.querySelector("[data-ed=save]").onclick = () => saveEdit(m, ta.value);
+    ta.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); editing = null; renderConv(); }
+      else if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); saveEdit(m, ta.value); }
+    });
+  }
+}
+/* select any text in the chat -> «Спросить»: the fragment goes above the input as a quote */
+function selInConv() {
+  const s = window.getSelection();
+  if (!s || s.isCollapsed || !s.rangeCount) return null;
+  const box = $("conv"), r = s.getRangeAt(0);
+  if (!box.contains(r.commonAncestorContainer)) return null;
+  const t = s.toString().trim();
+  if (!t) return null;
+  const n = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement;
+  return { text: t, rect: r.getBoundingClientRect(), msg: n?.closest?.("[data-mid]") };
+}
+function selPop() {
+  let p = document.getElementById("cc-selpop");
+  const s = selInConv();
+  if (!s || editing) { p?.classList.add("hidden"); return; }
+  if (!p) {
+    p = document.createElement("div");
+    p.id = "cc-selpop"; p.className = "cc-selpop hidden";
+    p.innerHTML = `<button type="button" data-s="ask">${I_REPLY}<span>Спросить</span></button><button type="button" data-s="copy">${I_COPY}</button>`;
+    p.addEventListener("mousedown", (e) => e.preventDefault());           // keep the selection while clicking
+    p.onclick = (e) => {
+      const b = e.target.closest("[data-s]"), cur2 = selInConv();
+      if (!b || !cur2) return;
+      if (b.dataset.s === "copy") copyText(cur2.text);
+      else {
+        const m = msgs.find(x => x.id === cur2.msg?.dataset.mid);
+        setReply({ id: m?.id || null, role: m?.role || "assistant", quote: cur2.text.slice(0, 4000), text: cur2.text.replace(/\s+/g, " ").slice(0, 280) });
+      }
+      window.getSelection()?.removeAllRanges(); p.classList.add("hidden");
+    };
+    document.body.appendChild(p);
+  }
+  p.classList.remove("hidden");
+  const w = p.offsetWidth || 150;
+  p.style.left = Math.max(8, Math.min(innerWidth - w - 8, s.rect.left + s.rect.width / 2 - w / 2)) + "px";
+  p.style.top = Math.max(8, s.rect.top - 44) + "px";
+}
 function renderConv() {
   const box = $("conv");
-  const keep = new Map();                 // live players survive re-renders (polls): no restart mid-video
+  if (convFor === cur && !editing && selInConv()) { clearTimeout(renderConv._t); renderConv._t = setTimeout(renderConv, 700); return; }   // don't wipe a selection mid-read
+  const keep = new Map();                // live players survive re-renders (polls): no restart mid-video
   box.querySelectorAll(".cc-media[data-k]").forEach(el => keep.set(el.dataset.k, el));
   const stick = convFor !== cur || box.scrollHeight - box.scrollTop - box.clientHeight < 120;
   const top = box.scrollTop;
+  if (convFor !== cur) { editing = null; setReply(null); }
+  const edVal = box.querySelector("textarea.cc-edit")?.value;      // a poll mid-edit keeps what's typed
   convFor = cur;
   box.innerHTML = "";
   const c = cur && chatOf(cur);
   msgs.forEach(m => {
     const el = document.createElement("div");
     el.className = "cc-msg " + (m.role === "user" ? "u" : "a");
-    if (m.role === "user") {
-      el.innerHTML = (m.text ? `<div class="bub${m.kind === "answer" ? " ans" : ""}">${esc(m.text)}</div>` : "") +
-        (m.files?.length ? `<div class="files">${m.files.map(f => `<span class="cc-chip" data-f="${esc(f)}" title="${esc(f)}">${I.file}<span>${esc(base(f))}</span></span>`).join("")}</div>` : "");
+    if (m.role === "user" && editing === m.id) {
+      el.classList.add("editing");
+      el.innerHTML = `<div class="cc-editbox"><textarea class="cc-edit" spellcheck="false">${esc(edVal ?? m.text ?? "")}</textarea>` +
+        `<div class="row"><span>Всё, что ниже, заменится новым ответом</span><button type="button" data-ed="cancel">Отмена</button><button type="button" class="go" data-ed="save">Отправить</button></div></div>`;
+    } else if (m.role === "user") {
+      el.innerHTML = rqHtml(m.reply) + (m.text ? `<div class="bub${m.kind === "answer" ? " ans" : ""}">${esc(m.text)}</div>` : "") +
+        (m.files?.length ? `<div class="files">${m.files.map(f => `<span class="cc-chip" data-f="${esc(f)}" title="${esc(f)}">${I.file}<span>${esc(base(f))}</span></span>`).join("")}</div>` : "") +
+        (m.edited ? `<div class="cc-edited">изменено</div>` : "") + msgActs(m);
     } else if (m.role === "note") {
       el.className = "cc-msg note" + (m.kind === "fold" ? " fold" : "") + (m.undone ? " undone" : "");
       const undo = m.kind === "persona" && m.undo ? (m.undone ? '<i>отменено</i>' : `<button class="cc-undo" data-undo="${esc(m.undo)}" data-mid="${esc(m.id)}">Отменить</button>`) : "";
@@ -735,7 +849,9 @@ function renderConv() {
         m.media_info.forEach(f => { const k = m.id + "|" + f.path; wrap.appendChild(keep.get(k) || mediaCard(f, k)); });
         el.querySelector(".tx").appendChild(wrap);
       }
+      if (m.role === "assistant") el.insertAdjacentHTML("beforeend", msgActs(m));
     }
+    if (m.role === "user" || m.role === "assistant") wireMsg(el, m);
     box.appendChild(el);
   });
   if (c && c.status !== "done") {
@@ -941,6 +1057,23 @@ async function attach() {
   (got || []).forEach(f => { if (!files.includes(f)) files.push(f); });
   renderChips(); $("text").focus();
 }
+/* the bridge (app/bridge.py): the first message to Claude on the server asks once whether it may work on this computer —
+   off by default and hidden in Settings, a guest never found it (Dima, 2026-12-08) */
+let bridgeAsked = false;
+async function askBridge(st) {
+  if (bridgeAsked) return;
+  const c = cur && chatOf(cur);
+  if ((c ? engineOf(c) : st.engine || "claude") !== "claude") return;
+  const guest = VG.hub?.d?.connected ?? (await VG.api("/api/hub").catch(() => ({}))).connected;
+  const server = c ? ["pc", "hub"].includes(c.device) : !!(guest || (S.devices?.route || {}).cc === "pc");
+  if (!server) return;
+  const br = await VG.api("/api/bridge").catch(() => null);
+  bridgeAsked = true;
+  if (!br || !br.ok || br.on || br.asked) return;
+  const yes = confirm("Разрешить Claude работать на этом компьютере?\n\nClaude думает на сервере. Если разрешить, он сможет смотреть и менять файлы здесь (рабочий стол, загрузки, проекты) и запускать команды, как ты сам. Каждое его действие видно в чате.\n\nБез этого он видит только сервер. Поменять можно в Настройки → Сервер.");
+  await VG.api("/api/bridge", { on: yes }).catch(() => null);
+  toast(yes ? "Готово: Claude работает на этом компьютере" : "Хорошо: Claude видит только сервер");
+}
 async function submit(e) {
   if (e) e.preventDefault();
   const text = $("text").value.trim();
@@ -949,11 +1082,13 @@ async function submit(e) {
   const first = !cur;
   try {
     const st = S.settings;
+    await askBridge(st);
     const loc = engineOf(cur && chatOf(cur)) === "local";
     const r = await api("/api/send", { chat: cur, text, files, project: st.project, cwd: st.cwd, engine: st.engine || "claude",
-      model: loc ? st.local_model : st.model, effort: loc ? st.local_effort : st.effort });
+      model: loc ? st.local_model : st.model, effort: loc ? st.local_effort : st.effort,
+      reply: cur && reply ? { id: reply.id, quote: reply.quote || null } : null });
     if (!r.ok) { toast(r.error); return; }
-    $("text").value = ""; files = []; renderChips(); autosize();
+    $("text").value = ""; files = []; renderChips(); autosize(); setReply(null);
     S = { settings: r.settings, projects: r.projects, chats: r.chats, limits: r.limits, local: r.local || S.local, engines: r.engines || S.engines, devices: r.devices || S.devices, grok: r.grok || S.grok, codex: r.codex || S.codex };
     cur = r.chat.id; msgs = r.messages || [];
     if (first) setChatLayout(true, true);
@@ -1193,6 +1328,8 @@ function init() {
   $("effort").onclick = effortMenu;
   document.addEventListener("mousedown", (e) => { if (menuFor && !e.target.closest("#cc-menu") && !e.target.closest(".cc-opt") && e.button === 0) closeMenu(); });
   $("panel").addEventListener("contextmenu", (e) => e.preventDefault());   // no browser menu in the panel
+  document.addEventListener("selectionchange", () => { clearTimeout(selPop._t); selPop._t = setTimeout(() => VG.mode === "cc" && selPop(), 180); });
+  $("conv").addEventListener("scroll", () => document.getElementById("cc-selpop")?.classList.add("hidden"), { passive: true });
   window.addEventListener("resize", closeMenu);
   load();
 }
@@ -1210,7 +1347,7 @@ async function onKey(e) {
   }
   if (e.metaKey && (e.key === "n" || e.key === "т")) { e.preventDefault(); newChat(); return; }
   const tag = document.activeElement?.tagName;
-  if (document.activeElement !== t && tag !== "INPUT" && !e.metaKey && !e.ctrlKey && e.key.length === 1
+  if (document.activeElement !== t && tag !== "INPUT" && tag !== "TEXTAREA" &&!e.metaKey && !e.ctrlKey && e.key.length === 1
       && document.getElementById("settings").classList.contains("hidden")) t.focus();
 }
 
@@ -1218,9 +1355,15 @@ VG.modes.cc = {
   init, onKey, togglePanel, setPanel, openSkills, tabClick,
   reload() { load(); },                         // engines turned on/off in the gear
   renderHistory(box) { box.innerHTML = ""; },
-  onShow() { setPanel(false); if (archView) setArchView(false); load().then(poll); setTimeout(() => $("text").focus(), 120); },   // the panel starts hidden each time
-  onHide() { closeMenu(); clearTimeout(pollT); document.body.classList.remove("cc-panel-open"); },
-  onEscape() { if (menuFor) { closeMenu(); return true; } return false; },
+  // the re-render waits for the slide-in (2026-12-07 lag fix): rebuilding the chat during the animation dropped frames
+  onShow() { setPanel(false); if (archView) setArchView(false); clearTimeout(this._ld); this._ld = setTimeout(() => VG.mode === "cc" && load().then(poll), 320); setTimeout(() => $("text").focus(), 120); },   // the panel starts hidden each time
+  onHide() { closeMenu(); clearTimeout(pollT); document.body.classList.remove("cc-panel-open"); document.getElementById("cc-selpop")?.classList.add("hidden"); },
+  onEscape() {
+    if (menuFor) { closeMenu(); return true; }
+    if (editing) { editing = null; renderConv(); return true; }
+    if (reply) { setReply(null); return true; }
+    return false;
+  },
   acceptsImages: true,                          // images dragged from Safari / pasted -> saved by /api/drop -> attachments
   onDrop(paths) { (paths || []).forEach(f => { if (!files.includes(f)) files.push(f); }); renderChips(); },
 };
