@@ -32,6 +32,7 @@ TASK_ONLY = {"topaz_video", "convert", "compress", "extract_audio", "normalize_a
 TEXT_ONLY = {"chapters", "summary"}         # «выжимка / таймкоды по ссылке» is a task even with podcast words in it
 TEXT_STEPS = {"transcribe", "chapters", "summary"}
 PATH_RE = re.compile(r"(?:(?<=\s)|^)(~?/(?:[^\s\"'«»]|\\ )+)")
+QPATH_RE = re.compile(r"['\"«‘“]((?:~|/)[^'\"»’”\n]+)['\"»’”]")
 # Windows: C:\Папка\файл.mp4, \\server\share\..., or a quoted path with spaces
 WIN_PATH_RE = re.compile(r"[\"«]([A-Za-z]:[\\/][^\"»]+|\\\\[^\"»]+)[\"»]|(?:(?<=\s)|^)([A-Za-z]:[\\/][^\s\"'«»]*|\\\\[^\s\"'«»]+)")
 RENDER_BUSY = None          # tests: callable -> None | {"app": ...}
@@ -62,9 +63,20 @@ def paths_in_text(text: str) -> list[str]:
             if p and os.path.exists(p) and p not in out:
                 out.append(p)
         return out
+    for m in QPATH_RE.finditer(text or ""):            # Finder/Terminal drag: '/Volumes/Диск/Папка с пробелами'
+        p = os.path.expanduser(m.group(1).strip())
+        if os.path.exists(p) and p not in out:
+            out.append(p)
     for m in PATH_RE.finditer(text or ""):
-        p = os.path.expanduser(m.group(1).replace("\\ ", " ").rstrip(".,;)"))
-        if os.path.exists(p):
+        p = os.path.expanduser(m.group(1).replace("\\ ", " ").rstrip(".,;)'\"»"))
+        if not os.path.exists(p):                     # an unquoted path with spaces: grow it word by word
+            rest = (text or "")[m.end():].lstrip().split(" ")
+            for k in range(1, min(8, len(rest)) + 1):
+                q = (p + " " + " ".join(rest[:k])).rstrip(".,;)'\"»")
+                if os.path.exists(q):
+                    p = q
+                    break
+        if os.path.exists(p) and p not in out and not any(p.startswith(x) or x.startswith(p) for x in out):
             out.append(p)
     return out
 
@@ -201,7 +213,7 @@ def default_out(inputs: list[str], text: str) -> str:
     name = f"{A.OUT_PREFIX}{_slug(text)} {stamp}"
     if inputs:
         p = Path(os.path.expanduser(inputs[0]))
-        base = p if p.is_dir() else p.parent
+        base = p.parent             # a folder of sources too: the results go into a folder NEXT to it, not inside
     else:
         try:
             from . import ve
@@ -238,12 +250,11 @@ class Task:
         d["log"] = self.d.get("log", [])[-14:]
         d["out_exists"] = bool(self.d.get("out_dir") and Path(self.d["out_dir"]).exists())
         d["needs"], d["engine_now"] = needs_of(self)
-        if any(A.CATALOG.get(s.get("action"), {}).get("suggest") and s.get("status") != "done" for s in d.get("plan", [])):
+        if any(A.CATALOG.get(s.get("action"), {}).get("suggest") for s in d.get("plan", [])):
             try:
                 files = A.expand_inputs(self.d.get("inputs") or [])
                 d["plan"] = [dict(s, suggest=A.topaz_suggest(files, s.get("params") or {}))
-                             if A.CATALOG.get(s.get("action"), {}).get("suggest") and s.get("status") != "done" else s
-                             for s in d["plan"]]
+                             if A.CATALOG.get(s.get("action"), {}).get("suggest") else s for s in d["plan"]]
             except Exception as e:  # noqa: BLE001
                 log("[ve-task] suggest:", e)
         return d

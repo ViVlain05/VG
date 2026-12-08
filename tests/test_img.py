@@ -241,7 +241,7 @@ def test_frontend():
     js = (ROOT / "app" / "static" / "img.js").read_text()
     html = (ROOT / "app" / "static" / "index.html").read_text()
     app_js = (ROOT / "app" / "static" / "app.js").read_text()
-    for s in ("Показать в Finder", "Ещё вариант", "Редактировать", "Стоп", "/api/stop", "/api/generate", "шаг ", "осталось"):
+    for s in ("В Finder", "copy_image", "Скачать", "Ещё вариант", "Редактировать", "Стоп", "/api/stop", "/api/generate", "шаг ", "осталось"):
         assert s in js, s
     assert 'id="view-img"' in html and "/static/img.js" in html
     assert 'const ORDER = ["cc", "img",' in app_js and 'm === "img"' in app_js

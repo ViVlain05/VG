@@ -11,6 +11,7 @@ const IMG_RE = /\.(png|jpe?g|webp|gif|heic|heif|bmp|tiff?)$/i;
 const I = {
   open: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>',
   finder: VG.icon.finder, copy: VG.icon.copy, del: VG.icon.del,
+  down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M5 19.5h14"/></svg>',
   again: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></svg>',
   edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/></svg>',
   stop: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/></svg>',
@@ -56,16 +57,34 @@ async function poll() {
 }
 
 /* ---------- sidebar: generations + model box ---------- */
+/* The list is polled every 1–5 s: rebuilding it reloaded every thumbnail (the history blinked black/white).
+   Rows are kept by id and a thumbnail <img> is only replaced when its picture changes. */
+const rowCache = new Map();
 function renderList() {
-  const box = $("list"); box.innerHTML = "";
-  if (!S.sessions.length) { box.innerHTML = '<div class="img-empty">Тут будут твои генерации</div>'; return; }
-  S.sessions.forEach(x => {
-    const row = document.createElement("div");
+  const box = $("list");
+  if (!S.sessions.length) { box.innerHTML = '<div class="img-empty">Тут будут твои генерации</div>'; rowCache.clear(); return; }
+  box.querySelector(".img-empty")?.remove();
+  const ids = new Set(S.sessions.map(x => x.id));
+  for (const [id, row] of rowCache) if (!ids.has(id)) { row.remove(); rowCache.delete(id); }
+  S.sessions.forEach((x, i) => {
+    let row = rowCache.get(x.id);
+    if (!row) { row = document.createElement("div"); row.style.paddingLeft = "10px"; rowCache.set(x.id, row); }
     row.className = "cc-row ch img-row" + (x.id === cur ? " on" : "");
-    row.style.paddingLeft = "10px";
+    if (box.children[i] !== row) box.insertBefore(row, box.children[i] || null);
     const live = x.status === "running" || x.status === "queued";
-    row.innerHTML = (x.thumb ? `<img class="th" alt="" loading="lazy" src="${mediaUrl(x.thumb)}">` : `<span class="th none">${I.img}</span>`)
-      + `<span class="nm">${esc(x.title)}</span>` + (x.source === "vm" ? '<span class="img-vm" title="Запрос из Windows (VM)">VM</span>' : "") + (live ? '<i class="img-live"></i>' : "");
+    const sig = JSON.stringify([x.thumb, x.title, x.source, live]);
+    if (row._sig !== sig) {
+      const old = row.querySelector("img.th");
+      const src = x.thumb ? mediaUrl(x.thumb) : "";
+      row.innerHTML = (src ? "" : `<span class="th none">${I.img}</span>`)
+        + `<span class="nm">${esc(x.title)}</span>` + (x.source === "vm" ? '<span class="img-vm" title="Запрос из Windows (VM)">VM</span>' : "") + (live ? '<i class="img-live"></i>' : "");
+      if (src) {
+        let im = old && old.getAttribute("src") === src ? old : null;
+        if (!im) { im = document.createElement("img"); im.className = "th"; im.alt = ""; im.decoding = "async"; im.src = src; }
+        row.prepend(im);
+      }
+      row._sig = sig;
+    }
     row.title = `${x.title} · ${x.count} шт. · ${VG.fmtWhen(x.updated)} · правый клик — удалить из истории`;
     row.onclick = () => openSession(x.id);
     row.oncontextmenu = (e) => {
@@ -77,7 +96,6 @@ function renderList() {
         S = r; renderList();
       }, { x: e.clientX, y: e.clientY });
     };
-    box.appendChild(row);
   });
 }
 function renderSide() {
@@ -216,19 +234,23 @@ function card(g, r, k) {
   const t = r.record && r.record.generate_s ? ` · ${Math.round(r.record.generate_s)} с` : "";
   el.innerHTML = (r.exists ? `<button type="button" class="pic" data-a="editor" title="Открыть в редакторе: наведи на объект или выдели кистью" style="aspect-ratio:${ar}"><img alt="" loading="lazy" src="${mediaUrl(r.path, g.id + k)}"></button>`
       : `<div class="pic none" style="aspect-ratio:${ar}">${I.img}<span>Файл перемещён или удалён</span></div>`)
-    + `<div class="mbar"><div class="nm" title="${esc(r.path)}"><b>${esc(base(r.path))}</b><small>seed ${r.seed}${t}</small></div>
-      <div class="acts">
-        <button type="button" data-a="open" title="Открыть в Просмотре">${I.open}<span>Открыть</span></button>
-        <button type="button" data-a="reveal" title="Открыть папку и выделить файл">${I.finder}<span>Показать в Finder</span></button>
-        <button type="button" class="ic" data-a="copy" title="Скопировать путь">${I.copy}</button>
+    + `<div class="img-pills" title="seed ${r.seed}${t}">
+        <button type="button" data-a="copy_image" title="Скопировать саму картинку — вставь куда угодно">${I.copy}<span>Копировать</span></button>
+        <button type="button" data-a="download" title="Сохранить копию в «Загрузки»">${I.down}<span>Скачать</span></button>
+        <button type="button" data-a="reveal" title="Открыть папку и выделить файл">${I.finder}<span>${/Win/.test(navigator.platform) ? "В проводнике" : "В Finder"}</span></button>
         <button type="button" data-a="again" title="То же самое с новым seed">${I.again}<span>Ещё вариант</span></button>
         <button type="button" data-a="target" title="Следующий промпт в чате поправит эту картинку">${I.chat}<span>Править в чате</span></button>
-        <button type="button" class="hi" data-a="editor" title="Выделить объекты или области и дать правки прямо на картинке">${I.edit}<span>Редактировать</span></button>
-      </div></div>`;
+        <button type="button" data-a="editor" title="Выделить объекты или области и дать правки прямо на картинке">${I.edit}<span>Редактировать</span></button>
+      </div>`;
   el.onclick = async (e) => {
     const b = e.target.closest("[data-a]"); if (!b) return;
     const a = b.dataset.a;
-    if (a === "copy") { if (window.pywebview?.api?.copy) window.pywebview.api.copy(r.path); else navigator.clipboard?.writeText(r.path); toast("Путь скопирован"); return; }
+    if (a === "copy_image" || a === "download") {
+      const x = await VG.api("/cc/api/media/open", { path: r.path, how: a });
+      if (!x.ok) { toast(x.error || "Не получилось"); return; }
+      toast(a === "download" ? "Сохранено в «Загрузки»" : "Картинка скопирована — вставляй");
+      return;
+    }
     if (a === "again") {
       if (g.edit) { againEdit(g); return; }
       submit({ prompt: g.prompt, refs: g.refs, preset: g.preset, n: 1, seed: "", upsample: g.upsample }); return;

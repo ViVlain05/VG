@@ -157,6 +157,23 @@ function reqHtml(t) {
       ${opts ? `<div class="topts">${opts}</div>` : ""}${dls ? `<div class="trsub">${ready.length ? "или скачать" : "Скачать"}:</div><div class="topts">${dls}</div>` : ""}${auto}</div>`;
   }).join("");
 }
+/* upscale: what happens to each file; «каждый файл отдельно» → short settings in every row */
+const RES = ["4K", "1440p", "1080p", "x2", "x4", "как есть"], SLOW = ["1", "2", "4", "8"];
+function sugHtml(s, canEdit) {
+  const each = !!s.params.each && canEdit;
+  const sel = (r, k, opts, lab) => `<label class="tsf"><span>${lab}</span><select data-pf="${esc(r.name)}" data-k="${k}" data-t="select">${opts.map(o => `<option${String(o) === String(r[k]) ? " selected" : ""}>${esc(o)}</option>`).join("")}</select></label>`;
+  const rows = s.suggest.map(r => each
+    ? `<div class="tsugr each${r.skip ? " skip" : ""}">
+        <label class="tsk" title="Делать этот файл"><input type="checkbox" data-pf="${esc(r.name)}" data-k="skip" data-t="notbool"${r.skip ? "" : " checked"}></label>
+        <b title="${esc(r.name)}">${esc(mid(r.name))}</b><span class="tsrc">${esc(r.src)} → ${esc(r.out)}</span>
+        ${sel(r, "res", RES, "")}${sel(r, "slowmo", SLOW, "плавнее")}
+        <label class="tsf"><span>fps</span><input data-pf="${esc(r.name)}" data-k="fps" data-t="float" type="number" value="${r.fps ?? ""}" placeholder="как есть"></label>
+        <label class="tsf"><span>дорисовка</span><input data-pf="${esc(r.name)}" data-k="details" data-t="int" type="number" min="0" max="100" step="5" value="${r.details || ""}" placeholder="авто"></label>
+      </div>`
+    : `<div class="tsugr"><b title="${esc(r.name)}">${esc(mid(r.name))}</b><span>${esc(r.src)}</span><span>→ ${esc(r.out)}</span><span>${esc(r.model)}</span><span>${esc(r.extra || "")}</span></div>`).join("");
+  const n = s.suggest.length, on = s.suggest.filter(r => !r.skip).length;
+  return `<div class="tsug${each ? " each" : ""}"><div class="tsugh">${each ? `Каждый файл отдельно · делаю ${on} из ${n}` : `Одни настройки на все ${n}${s.params.model === "auto" ? " · модель под каждый файл сама" : ""}`}:</div>${rows}</div>`;
+}
 function stepHtml(t, s, i, editable) {
   const spec = cat(s.action);
   const canEdit = editable && s.status !== "done";
@@ -172,7 +189,7 @@ function stepHtml(t, s, i, editable) {
     </div>
     ${s.status === "running" ? `<div class="bar"><i style="width:${s.pct || 0}%"></i></div>` : ""}
     ${fields ? `<div class="tps">${fields}</div>` : ""}${verdict}
-    ${(s.suggest || []).length ? `<div class="tsug"><div class="tsugh">Под каждый файл${s.params.model === "auto" ? " (модель подобрана сама)" : ""}:</div>${s.suggest.map(r => `<div class="tsugr"><b title="${esc(r.name)}">${esc(mid(r.name))}</b><span>${esc(r.src)}</span><span>→ ${esc(r.out)}</span><span>${esc(r.model)}</span><span>${esc(r.extra || "")}</span></div>`).join("")}</div>` : ""}
+    ${(s.suggest || []).length ? sugHtml(s, canEdit) : ""}
     ${s.status === "done" && s.preview ? `<div class="tprev">${esc(s.preview)}</div>${(s.outputs || []).slice(0, 1).map(p => `<div class="tprevb"><button class="btn ghost" data-a="openfile" data-p="${esc(p)}">Открыть</button><button class="btn ghost" data-a="reveal" data-p="${esc(p)}">Показать в папке</button></div>`).join("")}` : ""}
   </div>`;
 }
@@ -202,12 +219,105 @@ function body(t) {
   const log = (t.log || []).length ? `<details class="tlog"><summary>Журнал</summary><pre>${esc(t.log.join("\n"))}</pre></details>` : "";
   return inv + notes + reqHtml(t) + `<div class="tsteps">${steps}</div>` + add + out + err + res + `<div class="vacts">${btns}</div>` + log;
 }
+/* ---------- Апскейл: its own scene (video left, big settings right, file by file) + a bare progress card ---------- */
+const isUps = (t) => (t.plan || []).length === 1 && t.plan[0].action === "topaz_video";
+const vurl = (p) => "/cc/api/media?path=" + encodeURIComponent(p);
+const sceneSeen = new Set();
+let scene = null;
+function upsRows(t) {
+  const st = t.plan[0], rows = (st.suggest || []).filter(r => !r.skip), n = rows.length || 1;
+  const sp = st.status === "done" ? 100 : (st.pct || 0);
+  return rows.map((r, k) => ({ ...r, pct: Math.max(0, Math.min(100, (sp * n / 100 - k) * 100)) }));
+}
+function upsBody(t) {
+  const st = t.plan[0], rows = upsRows(t);
+  const live = ["running", "waiting_render", "done", "error", "cancelled"].includes(t.state) && st.status !== "todo";
+  const list = rows.map(r => `<div class="ups-row" data-n="${esc(r.name)}"><span class="nm" title="${esc(r.path || r.name)}">${esc(mid(r.name, 56))}</span>`
+    + (live ? `<div class="bar"><i style="width:${r.pct}%"></i></div><span class="pc">${Math.floor(r.pct)}%</span>`
+      : `<span class="to">${esc(r.out)}${r.extra ? " · " + esc(r.extra) : ""}</span>`) + `</div>`).join("")
+    || `<div class="tempty">${esc(t.state === "planning" ? "Смотрю исходники…" : "Не вижу видео в исходниках")}</div>`;
+  const err = t.state === "error" && t.error ? `<div class="vnote err">${esc(t.error)}</div>` : "";
+  let btns = "";
+  if (t.state === "ready" || t.state === "cancelled") btns = `<button class="btn primary" data-a="ups_scene">Настроить</button><button class="btn" data-a="run">Запустить</button>`;
+  else if (t.state === "running" || t.state === "waiting_render") btns = `<button class="btn" data-a="cancel">Остановить</button>`;
+  else if (t.state === "error") btns = `<button class="btn primary" data-a="retry">Продолжить</button><button class="btn" data-a="ups_again">Сделать ещё раз</button>`;
+  else if (t.state === "done") btns = `<button class="btn primary" data-a="open">Открыть папку</button><button class="btn" data-a="ups_again">Сделать ещё раз</button>`;
+  return `<div class="ups-list">${list}</div>${err}<div class="ups-to">Куда: <b class="link" data-a="openout" title="${esc(t.out_dir)}">${esc(short(t.out_dir))}</b></div><div class="vacts">${btns}</div>`;
+}
+const UT = (k, v, label, cur) => `<button type="button" class="ups-tile${String(cur ?? "") === String(v) ? " on" : ""}" data-k="${k}" data-v="${esc(v)}">${label}</button>`;
+function openScene(t) {
+  const st = t.plan[0], rows = st.suggest || [];
+  if (!rows.length || G("ups-scene")) return;
+  sceneSeen.add(t.id);
+  const files = {};
+  rows.forEach(r => files[r.name] = { res: r.res, slowmo: r.slowmo, fps: r.fps ?? "", details: r.details || 0, skip: !!r.skip });
+  scene = { id: t.id, sid: st.id, i: 0, rows, files, common: { ...st.params } };
+  const el = document.createElement("div"); el.className = "ups-scene enter"; el.id = "ups-scene";
+  el.style.setProperty("--ups-top", Math.round(document.querySelector(".topbar")?.getBoundingClientRect().bottom || 78) + "px");   // under the top bar
+  G("view-ve").appendChild(el); G("ve-wrap").classList.add("ups-away");
+  drawScene();
+  el.onclick = onScene; el.onchange = onScene;
+  el.oninput = (e) => { if (e.target.classList.contains("ups-range")) el.querySelector(".ups-dv").textContent = +e.target.value ? e.target.value : "авто"; };
+  requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove("enter")));
+}
+function closeScene() {
+  const el = G("ups-scene"); if (!el) return;
+  el.querySelector("video")?.pause();
+  el.classList.add("leaving"); G("ve-wrap").classList.remove("ups-away");
+  setTimeout(() => el.remove(), 320); scene = null;
+}
+function drawScene() {
+  const el = G("ups-scene"), s = scene, r = s.rows[s.i], f = s.files[r.name], n = s.rows.length, last = s.i === n - 1;
+  const sel = (k, opts) => `<label class="ups-ms"><span>${{ model: "Модель", codec: "Кодек", mode: "Режим" }[k]}</span><select data-c="${k}">${opts.map(o => `<option${String(o) === String(s.common[k]) ? " selected" : ""}>${esc(o)}</option>`).join("")}</select></label>`;
+  const spec = (k) => (cat("topaz_video").params || []).find(p => p.key === k)?.options || [];
+  el.innerHTML = `<div class="ups-head"><b>Апскейл</b><span>${n > 1 ? `файл ${s.i + 1} из ${n}` : ""}</span><button type="button" class="ib" data-u="close" title="Свернуть — настройки сохранятся">${I.x}</button></div>
+    <div class="ups-main">
+      <div class="ups-vid"><video src="${vurl(r.path)}" autoplay muted loop playsinline controls></video>
+        <div class="ups-cap"><b title="${esc(r.path)}">${esc(mid(r.name, 70))}</b><span>${esc(r.src)}</span></div></div>
+      <div class="ups-set${f.skip ? " skip" : ""}">
+        <div class="ups-g"><label>Разрешение</label><div class="ups-tiles">${[["4K", "4K"], ["1440p", "1440p"], ["1080p", "1080p"], ["x2", "×2"], ["x4", "×4"], ["как есть", "Как есть"]].map(([v, l]) => UT("res", v, l, f.res)).join("")}</div></div>
+        <div class="ups-g"><label>Замедлить</label><div class="ups-tiles">${[["1", "Нет"], ["2", "2×"], ["4", "4×"], ["8", "8×"]].map(([v, l]) => UT("slowmo", v, l, f.slowmo)).join("")}</div></div>
+        <div class="ups-g"><label>FPS</label><div class="ups-tiles">${[["", "Как есть"], ["30", "30"], ["50", "50"], ["60", "60"]].map(([v, l]) => UT("fps", v, l, f.fps)).join("")}</div></div>
+        <div class="ups-g"><label>Дорисовка деталей <b class="ups-dv">${f.details ? f.details : "авто"}</b></label><input type="range" class="ups-range" min="0" max="100" step="5" value="${f.details || 0}"></div>
+        <label class="ups-skip"><input type="checkbox" data-u="skip"${f.skip ? " checked" : ""}><span>Пропустить этот файл</span></label>
+        <details class="ups-more"><summary>Ещё настройки</summary><div>${sel("model", spec("model"))}${sel("codec", spec("codec"))}${sel("mode", spec("mode"))}</div></details>
+      </div>
+    </div>
+    <div class="ups-foot"><button type="button" class="btn" data-u="back"${s.i ? "" : " disabled"}>Назад</button>${n > 1 ? `<button type="button" class="ups-link" data-u="all">Применить ко всем</button>` : ""}<span class="sp"></span><button type="button" class="btn primary" data-u="next">${last ? "Запустить" : "Далее"}</button></div>`;
+}
+function scenePlan() {
+  const s = scene;
+  return [{ id: s.sid, action: "topaz_video", params: { ...s.common, each: true, files: s.files } }];
+}
+async function onScene(e) {
+  const s = scene; if (!s) return;
+  const el = e.target, f = s.files[s.rows[s.i].name];
+  if (e.type === "change") {
+    if (el.classList.contains("ups-range")) f.details = +el.value;
+    else if (el.dataset.u === "skip") { f.skip = el.checked; G("ups-scene").querySelector(".ups-set").classList.toggle("skip", f.skip); }
+    else if (el.dataset.c) s.common[el.dataset.c] = el.value;
+    return;
+  }
+  const b = el.closest("button"); if (!b) return;
+  if (b.dataset.k) { f[b.dataset.k] = b.dataset.v; b.parentElement.querySelectorAll(".ups-tile").forEach(x => x.classList.toggle("on", x === b)); return; }
+  const u = b.dataset.u;
+  if (u === "back" && s.i > 0) { s.i--; drawScene(); }
+  else if (u === "all") { Object.keys(s.files).forEach(k => { s.files[k] = { ...f, skip: s.files[k].skip }; }); toast("Эти настройки — на все файлы"); }
+  else if (u === "close") { const id = s.id; await post(id, "update", { plan: scenePlan() }); closeScene(); }
+  else if (u === "next") {
+    if (s.i < s.rows.length - 1) { s.i++; drawScene(); return; }
+    if (Object.values(s.files).every(x => x.skip)) { toast("Все файлы пропущены"); return; }
+    const id = s.id, plan = scenePlan();
+    closeScene();
+    await post(id, "run", { plan });
+  }
+}
 function skeleton(t) {
   const el = document.createElement("div");
   el.className = "vcard tcard enter open"; el.dataset.id = t.id;
-  el.innerHTML = `<div class="vtop"><div class="vtt"><div class="vtitle"><span class="vtag tk">Задача</span><b class="vname"></b><span class="vtag tb"></span></div></div>
+  el.innerHTML = `<div class="vtop"><div class="vtt"><div class="vtitle"><span class="vtag tk">Задача</span><b class="vname"></b><span class="tst"></span><span class="vtag tb"></span></div></div>
     <div class="vsum"><div class="bar"><i></i></div><span class="vpct"></span></div>
-    <div class="tctl"><button class="ib" data-a="open" title="Открыть папку результатов">${I.folder}</button><button class="ib danger" data-a="dismiss" title="Убрать карточку (файлы останутся)">${I.x}</button></div></div>
+    <div class="tctl"><button class="ib tfold" data-a="fold" title="Свернуть / развернуть">${I.down}</button><button class="ib topen" data-a="open" title="Открыть папку результатов">${I.folder}</button><button class="ib danger" data-a="dismiss" title="Убрать карточку (файлы останутся)">${I.x}</button></div></div>
     <div class="tstate"></div><div class="tbody"></div>`;
   el.addEventListener("click", (e) => onClick(t.id, e));
   el.addEventListener("change", (e) => onChange(t.id, e));
@@ -220,20 +330,31 @@ function update(c, t) {
   const el = c.el;
   el.className = el.className.replace(/\b(planning|ready|running|waiting_render|done|error|cancelled|waiting)\b/g, "").trim() + " " + t.state +
     (t.state === "waiting_render" ? " waiting" : "");
-  el.querySelector(".vname").textContent = t.text || "Задача без описания";
+  const ups = isUps(t);
+  el.classList.toggle("ups", ups);
+  el.querySelector(".vname").textContent = ups ? "Апскейл" : (t.text || "Задача без описания");
   el.querySelector(".vname").title = t.text || "";
-  el.querySelector(".tb").textContent = t.brain ? t.brain.label : "";
+  el.querySelector(".tb").textContent = !ups && t.brain ? t.brain.label : "";
   const showPct = ["running", "waiting_render", "done"].includes(t.state);
   el.querySelector(".vsum").classList.toggle("hidden", !showPct);
   el.querySelector(".vsum .bar > i").style.width = (t.pct || 0) + "%";
   el.querySelector(".vpct").textContent = showPct ? Math.floor(t.pct || 0) + "%" : "";
   const eta = t.eta && t.state === "running" ? " · осталось ~" + VG.fmtClock(t.eta) : "";
-  el.querySelector(".tstate").textContent = (ST[t.state] || t.state) + (t.state === "running" || t.state === "waiting_render" ? (t.msg ? ": " + t.msg : "") + eta : "");
+  el.querySelector(".tst").textContent = !ups ? "" : t.state === "running" ? (t.eta ? "~" + VG.fmtClock(t.eta) : "")
+      : t.state === "waiting_render" ? "жду рендер" : t.state === "error" ? "ошибка" : "";
+  el.querySelector(".tstate").textContent = ups ? "" : (ST[t.state] || t.state) + (t.state === "running" || t.state === "waiting_render" ? (t.msg ? ": " + t.msg : "") + eta : "");
   const s = sig(t);
   const focused = el.contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+  if (ups && s === c.sig && t.state === "running") {       // light update: per-file percents
+    upsRows(t).forEach(r => {
+      const row = [...el.querySelectorAll(".ups-row")].find(x => x.dataset.n === r.name); if (!row) return;
+      const i = row.querySelector(".bar > i"); if (i) i.style.width = r.pct + "%";
+      const p = row.querySelector(".pc"); if (p) p.textContent = Math.floor(r.pct) + "%";
+    });
+  }
   if (s !== c.sig && !focused) {
     const det = el.querySelector(".tlog")?.open;
-    el.querySelector(".tbody").innerHTML = body(t);
+    el.querySelector(".tbody").innerHTML = ups ? upsBody(t) : body(t);
     if (det) el.querySelector(".tlog").open = true;
     c.sig = s;
   } else if (t.state === "running") {               // light update: only progress / messages
@@ -254,6 +375,7 @@ function render(tasks, box) {
     let c = cards.get(t.id);
     if (!c) { c = { el: skeleton(t), sig: "" }; cards.set(t.id, c); box.prepend(c.el); box.scrollTo({ top: 0, behavior: "smooth" }); }
     update(c, t);
+    if (isUps(t) && t.state === "ready" && !sceneSeen.has(t.id) && (t.plan[0].suggest || []).length && !G("ups-scene")) openScene(t);
   });
 }
 
@@ -296,6 +418,9 @@ async function onClick(id, e) {
     return;
   }
   if (a === "openout") return post(id, "open");
+  if (a === "fold") { c.el.classList.toggle("open"); if (c.el.classList.contains("open")) open.add(id); else open.delete(id); return; }
+  if (a === "ups_scene") return openScene(t);
+  if (a === "ups_again") { await post(id, "restart"); sceneSeen.delete(id); return; }
   if (a === "reveal") return post(id, "reveal", { path: b.dataset.p });
   if (a === "openfile") return post(id, "openfile", { path: b.dataset.p });
   if (a === "install") {
@@ -327,6 +452,14 @@ async function onChange(id, e) {
     await api("/api/task/plan", { id, text: t.text, inputs: t.inputs, brain });
     VG.modes.ve.refresh?.();
     return;
+  }
+  if (el.dataset.pf) {                                // a per-file upscale setting
+    const sid = el.closest(".tstep").dataset.sid, plan = planOf(id), s = plan.find(x => x.id === sid);
+    const files = s.params.files = { ...(s.params.files || {}) };
+    const f = files[el.dataset.pf] = { ...(files[el.dataset.pf] || {}) };
+    f[el.dataset.k] = el.dataset.t === "notbool" ? !el.checked : readField(el);
+    el.blur();
+    return post(id, "update", { plan });
   }
   if (el.dataset.k) {
     const sid = el.closest(".tstep").dataset.sid, plan = planOf(id), s = plan.find(x => x.id === sid);

@@ -306,6 +306,11 @@ def decide(got: dict, rules: dict, text: str, files: list, links: list) -> dict:
         if not {s["action"] for s in rules["steps"]} <= {s["action"] for s in got.get("steps") or []}:   # it missed a step
             log("[route] rules win:", [s["action"] for s in got.get("steps") or []], "->", [s["action"] for s in rules["steps"]])
             got["steps"] = [dict(s, params=dict(s["params"])) for s in rules["steps"]]
+    # a free-form shell step (mkdir / cp…) where VG's rules see a library step: VG's own step + the output folder do that
+    if got.get("route") == "task" and rules.get("steps") and any(s["action"] == "shell" for s in got.get("steps") or []) \
+            and not any(s["action"] == "shell" for s in rules["steps"]):
+        log("[route] shell dropped:", [s["action"] for s in got.get("steps") or []], "->", [s["action"] for s in rules["steps"]])
+        got["steps"] = [dict(s, params=dict(s["params"])) for s in rules["steps"]]
     return merge_rules(got, rules)
 
 

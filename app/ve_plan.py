@@ -61,7 +61,7 @@ def _dur(text: str) -> float | None:
 
 RULES: list[tuple[str, str]] = [
     ("download", r"скача\w*|загрузи\w*|закача\w*"),
-    ("topaz_video", r"топаз\w*|topaz|апскейл\w*|апск[еэ]йл\w*|upscale\w*|увелич\w*\s+(?:разреш|качеств)\w*|увелич\w*\s+(?:\w+\s+)?в\s+(?:[24]|два|четыре)\s*раза?|улучш\w*\s+(?:качеств|картинк|видео)\w*|"
+    ("topaz_video", r"топаз\w*|topaz|(?:за)?(?:ап|об|аб|ав|оп)ск[еэ]йл\w*|(?:за)?(?:ап|об|аб|ав|оп)ск[еэ]л\w*|upscale\w*|увелич\w*\s+(?:разреш|качеств)\w*|увелич\w*\s+(?:\w+\s+)?в\s+(?:[24]|два|четыре)\s*раза?|улучш\w*\s+(?:качеств|картинк|видео)\w*|"
                     r"(?:в|до)\s+4\s?[кk]\b|\b4\s?[кk]\b|2160p?|\buhd\b|шумодав\w*|убери\s+шум\w*|денойз\w*|denoise|"
                     r"плавн\w*|slow\s?-?mo\w*|слоу\s?-?мо\w*|интерпол\w*|дорис\w*"),
     ("sync", r"синхрон\w*|синк\w*|sync|plural\s*eyes|плюрал\w*"),
@@ -99,6 +99,7 @@ def rules_plan(text: str, inputs: list | None = None) -> dict:
     low = t.lower()
     links = URL_RE.findall(t)
     clean = URL_RE.sub(" ", low)
+    clean = re.sub(r"['\"«‘“](?:~|/|[a-z]:[\\/])[^'\"»’”\n]+['\"»’”]", lambda m: " " * len(m.group(0)), clean)   # 'quoted paths'
     clean = re.sub(r"(?:(?<=\s)|^)(?:~?/|[a-z]:[\\/]|\\\\)\S+", lambda m: " " * len(m.group(0)), clean)   # file paths
     hits: list[tuple[int, str, dict]] = []
     used: list[tuple[int, int]] = []

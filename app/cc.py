@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -1867,12 +1868,55 @@ def api_media_open():
     """«Показать в Finder» (open -R: the folder with the file selected) / «Открыть» (default app, e.g. QuickTime)."""
     from . import media
     b = request.get_json(silent=True) or {}
-    how = b.get("how") if b.get("how") in ("reveal", "open") else "reveal"
+    how = b.get("how") if b.get("how") in ("reveal", "open", "copy_image", "download") else "reveal"
     p = media.safe_path(b.get("path") or "", need_file=False)
     if not p:
         return jsonify(ok=False, error="Файл не найден"), 404
+    if how == "copy_image":
+        try:
+            copy_image(Path(p))
+        except Exception as e:  # noqa: BLE001
+            return jsonify(ok=False, error=f"Не скопировалось: {e}")
+        return jsonify(ok=True, path=str(p))
+    if how == "download":
+        import shutil as _sh
+        dl = Path.home() / "Downloads"
+        dl.mkdir(exist_ok=True)
+        dst = dl / Path(p).name
+        n = 2
+        while dst.exists():
+            dst = dl / f"{Path(p).stem} ({n}){Path(p).suffix}"
+            n += 1
+        _sh.copy2(p, dst)
+        return jsonify(ok=True, path=str(dst))
     _mac_open(["-R", str(p)] if how == "reveal" else [str(p)])
     return jsonify(ok=True, path=str(p))
+
+
+def copy_image(p: Path) -> None:
+    """The picture itself into the clipboard (paste into Telegram, Figma, Photoshop…), not its path."""
+    if IS_WIN:
+        ps = ("Add-Type -AssemblyName System.Windows.Forms,System.Drawing; "
+              "$i=[System.Drawing.Image]::FromFile($env:VG_IMG); [System.Windows.Forms.Clipboard]::SetImage($i); $i.Dispose()")
+        r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], capture_output=True, text=True, timeout=30,
+                           env=dict(os.environ, VG_IMG=str(p)), creationflags=0x08000000)
+        if r.returncode != 0:
+            raise RuntimeError((r.stderr or "powershell").strip()[-200:])
+        return
+    from AppKit import NSBitmapImageRep, NSData, NSPasteboard
+    data = NSData.dataWithContentsOfFile_(str(p))
+    if data is None:
+        raise RuntimeError("файл не читается")
+    pb = NSPasteboard.generalPasteboard()
+    pb.clearContents()
+    types = ["public.png", "public.tiff"]
+    pb.declareTypes_owner_(types, None)
+    rep = NSBitmapImageRep.imageRepWithData_(data)
+    png = data if p.suffix.lower() == ".png" else (rep.representationUsingType_properties_(4, {}) if rep else None)
+    if png is not None:
+        pb.setData_forType_(png, "public.png")
+    if rep is not None:
+        pb.setData_forType_(rep.TIFFRepresentation(), "public.tiff")
 
 
 def local_installed() -> list[str]:

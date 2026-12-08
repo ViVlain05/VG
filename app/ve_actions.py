@@ -1120,19 +1120,31 @@ def probe_cached(p: Path) -> dict:
     return _probe_cache[key]
 
 
-def topaz_suggest(files: list[Path], p: dict, limit: int = 30) -> list[dict]:
+PER_FILE_KEYS = ("res", "slowmo", "fps", "details", "skip")
+
+
+def topaz_params_for(p: dict, name: str) -> dict:
+    """«Каждый файл отдельно»: the file's own res / slowmo / fps / details / skip over the common settings."""
+    own = ((p.get("files") or {}).get(name) or {}) if p.get("each") else {}
+    return {**p, **{k: v for k, v in own.items() if k in PER_FILE_KEYS and v not in (None, "")}}
+
+
+def topaz_suggest(files: list[Path], p: dict, limit: int = 60) -> list[dict]:
     """Per-file rows for the task card: «clip.mp4 · 1280x720 25 → 3840x2160 · Proteus · плавнее 2x»."""
     rows = []
     for f in [x for x in files if kind_of(x) == "video"][:limit]:
-        pl = topaz_plan(probe_cached(f), p)
+        pf = topaz_params_for(p, f.name)
+        pl = topaz_plan(probe_cached(f), pf)
         out = f"{pl['w']}x{pl['h']}" if pl["w"] else "?"
         extra = []
         if pl["slowmo"] > 1:
             extra.append(f"плавнее {pl['slowmo']:g}x")
         if pl["fi"] and pl["out_fps"] != pl["fps"]:
             extra.append(f"{pl['out_fps']:g} fps")
-        rows.append({"name": f.name, "src": f"{pl['src']} · {pl['fps']:g} fps", "out": out,
-                     "model": TOPAZ_MODELS.get(pl["model"], pl["model"]).split(" — ")[0], "extra": " · ".join(extra)})
+        rows.append({"name": f.name, "path": str(f), "src": f"{pl['src']} · {pl['fps']:g} fps", "out": out,
+                     "model": TOPAZ_MODELS.get(pl["model"], pl["model"]).split(" — ")[0], "extra": " · ".join(extra),
+                     "res": str(pf.get("res") or "4K"), "slowmo": str(pf.get("slowmo") or "1"), "fps": pf.get("fps"),
+                     "details": pf.get("details") or 0, "skip": bool(pf.get("skip"))})
     return rows
 
 
@@ -1140,10 +1152,14 @@ def a_topaz_video(ctx: Ctx, files: list[Path], p: dict) -> list[Path]:
     pr = programs()["topaz_video"]
     if not pr["found"]:
         raise StepError("Topaz Video не найден в " + ("Program Files" if IS_WIN else "/Applications"))
-    srcs = _need(files, "видео", ("video",))
+    srcs = [s for s in _need(files, "видео", ("video",)) if not topaz_params_for(p, s.name).get("skip")]
+    if not srcs:
+        raise StepError("Все файлы отмечены «пропустить»")
     codec = str(p.get("codec") or "prores")
     res = []
+    common = p
     for k, s in enumerate(srcs):
+        p = topaz_params_for(common, s.name)
         info = probe(s)
         vf, tag = topaz_filter(p, info)
         pl = topaz_plan(info, p)
@@ -1418,8 +1434,9 @@ CATALOG: dict[str, dict] = {
                         "length кратко|подробно, focus — на что смотреть"},
     "topaz_video": {"label": "Апскейл (Topaz Video)", "fn": a_topaz_video, "heavy": True, "media": True, "program": "topaz_video",
                     "suggest": True,
-                    "params": [P("res", "Разрешение", "select", options=list(TOPAZ_RES), default="4K"),
-                               P("slowmo", "Плавнее (замедление)", "select", options=["1", "2", "4", "8"], default="1"),
+                    "params": [P("each", "Настроить каждый файл отдельно", "bool", default=False),
+                               P("res", "Разрешение", "select", options=list(TOPAZ_RES), default="4K"),
+                               P("slowmo", "Замедлить", "select", options=["1", "2", "4", "8"], default="1"),
                                P("fps", "FPS (пусто — как есть)", "float"),
                                P("details", "Дорисовка деталей (0 — авто)", "range", default=0, min=0, max=100, step=5),
                                P("model", "Модель", "select", options=["auto"] + list(TOPAZ_MODELS), default="auto"),

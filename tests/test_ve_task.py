@@ -112,6 +112,18 @@ def test_rules():
     assert (vert["w"], vert["h"], vert["scale"]) == (2160, 3840, 2), vert
     assert A_.topaz_plan({"width": 640, "height": 360}, {})["model"] == "iris-3"
     assert "fps=60" in A_.topaz_filter({"fps": 60}, info)[0]
+    # a folder dragged in as '…/На авскейл' (quotes, spaces) is the input; «заобскейлить» is an upscale
+    q = W / "На авскейл"
+    q.mkdir(exist_ok=True)
+    txt = f"'{q}' Вот здесь все видео нужно заобскейлить"
+    assert VT.paths_in_text(txt) == [str(q)], VT.paths_in_text(txt)
+    assert [s["action"] for s in PL.rules_plan(txt)["steps"]] == ["topaz_video"], PL.rules_plan(txt)
+    assert VT.paths_in_text(f"{q} апскейл") == [str(q)]                       # unquoted with a space too
+    assert Path(VT.default_out([str(q)], "апскейл")).parent == W              # results NEXT to the folder
+    # «каждый файл отдельно»: own settings and «пропустить»
+    pp = {"res": "4K", "each": True, "files": {"b.mp4": {"res": "x2", "slowmo": "2"}, "c.mp4": {"skip": True}}}
+    assert A_.topaz_params_for(pp, "b.mp4")["res"] == "x2" and A_.topaz_params_for(pp, "a.mp4")["res"] == "4K"
+    assert A_.topaz_params_for(pp, "c.mp4")["skip"] and not A_.topaz_params_for({**pp, "each": False}, "c.mp4").get("skip")
     r = PL.rules_plan("вырежи с 1:20 до 3:45 и 10:00-12:30, склей")
     assert r["steps"][0]["params"]["ranges"] == [["1:20", "3:45"], ["10:00", "12:30"]] and r["steps"][0]["params"]["join"]
     assert PL.rules_plan("перекрась небо в фиолетовый")["confidence"] == 0.0
@@ -181,7 +193,7 @@ def test_sync_action():
     assert x["state"] == "done", x
     xml = [p for p in x["results"] if p.endswith(".xml")]
     rep = json.loads(Path([p for p in x["results"] if p.endswith(".json")][0]).read_text())
-    assert xml and Path(xml[0]).exists() and Path(x["out_dir"]).name.startswith("VG ") and Path(x["out_dir"]).parent == d
+    assert xml and Path(xml[0]).exists() and Path(x["out_dir"]).name.startswith("VG ") and Path(x["out_dir"]).parent == d.parent
     st = {Path(f["file"]).name: f["start_sec"] for f in rep["files"]}
     assert abs((st["CAM_A.mp4"] - st["zoom.wav"]) - 4.25) < 0.05, st
     print("sync ok", st)
@@ -191,7 +203,7 @@ def test_task_flow_and_edit():
     r = C.post("/ve/api/submit", json={"text": "вырежи с 0:01 до 0:09, убери паузы и сожми", "inputs": [str(W)]}).get_json()
     t = r["task"]
     assert [s["action"] for s in t["plan"]] == ["cut", "remove_silence", "compress"], t["plan"]
-    assert t["state"] == "ready" and t["out_dir"].startswith(str(W) + "/VG ")
+    assert t["state"] == "ready" and t["out_dir"].startswith(str(W.parent) + "/VG ")       # next to the folder, not inside
     # edit: drop compress, change the cut, add frames
     plan = t["plan"][:2]
     plan[0]["params"]["ranges"] = [["0:00", "0:10"]]
