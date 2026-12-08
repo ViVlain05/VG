@@ -123,7 +123,13 @@ COMPONENTS: dict[str, dict] = {
     "grok": {"title": "Grok", "sub": "ИИ от xAI · вход своей подпиской SuperGrok", "kind": "grok", "bytes": 120e6},
     "gm": {"title": "GigaAM", "sub": "распознавание русской речи", "kind": "gm", "bytes": 1.3e9},
     "vs": {"title": "VoiceSwap", "sub": "перевод и клонирование голоса", "kind": "soon", "bytes": 11.5e9},
+    # VE's «распознаватель» (2026-12-08): a small local model reads the VE prompt and hands out the work
+    "ve_router": {"title": "Нейронка VE", "sub": "Qwen 4B · понимает задачи монтажа", "kind": "router", "bytes": 3.0e9,
+                  "needs": "lai_runtime", "repo": "mlx-community/Qwen3.5-4B-MLX-4bit", "dir": "Qwen3.5-4B-MLX-4bit"},
 }
+ROUTER_GGUF = ("https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-UD-Q4_K_XL.gguf",
+               "Qwen3.5-4B-GGUF", "Qwen3.5-4B-UD-Q4_K_XL.gguf", 2_912_109_728)
+AUTO_PARTS = {"ve": ["ve_router"]}      # an enabled mode gets these by itself (after an update too): the top-bar ring shows it
 
 
 if IS_WIN:            # Windows downloads (x64): the same tools as .exe, from the same projects' releases
@@ -166,6 +172,7 @@ if IS_WIN:            # Windows downloads (x64): the same tools as .exe, from th
     # VE's sync script runs in its own python (the frozen VG.exe can't run scripts): numpy is all it needs
     COMPONENTS["ve_runtime"] = {"title": "Движок синхронизации", "sub": "Python + numpy", "kind": "venv", "bytes": 60e6,
                                 "venv": ".venv-ve", "pkgs": ("numpy",)}
+    COMPONENTS["ve_router"].update(bytes=ROUTER_GGUF[3])
 WIN_MODES = ("img", "lai", "vd", "ve", "gm", "vc", "codex", "grok", "cc") + (("vs",) if IS_WIN and has_nvidia() else ())
 
 
@@ -212,6 +219,9 @@ def installed(key: str) -> bool:
     if k == "gm":
         from . import gm
         return Path(gm.GIGA_PY).exists() and (gm.GIGA_ROOT / "transcribe.py").exists()
+    if k == "router":
+        from . import ve_route
+        return ve_route.model_path() is not None
     if k == "soon":
         if key == "vs":
             from . import vs
@@ -232,7 +242,7 @@ MODES = [
      "parts": ["tools"]},
     {"key": "ve", "pref": "ve", "icon": "cut", "name": "Монтаж", "tag": "VE",
      "text": "Скачивает исходники подкаста по ссылке, синхронизирует камеры и звук, делает черновую нарезку.",
-     "parts": ["tools"]},
+     "parts": ["tools", "ve_router"]},
     {"key": "gm", "pref": "gm", "icon": "text", "name": "Речь в текст", "tag": "GM",
      "text": "Расшифровывает видео и аудио в текст и субтитры SRT. Отлично понимает русский.",
      "parts": ["tools", "gm"]},
@@ -257,7 +267,7 @@ if IS_WIN:
                     text=MODES[0]["text"] + " Нужна видеокарта от 8 ГБ: NVIDIA — быстрее, AMD и Intel — тоже работают.")
     for _m in MODES:
         if _m["key"] == "ve":
-            _m["parts"] = ["tools", "ve_runtime", "codex"]       # the cut goes through Codex on Windows
+            _m["parts"] = ["tools", "ve_runtime", "codex", "ve_router"]   # the cut goes through Codex on Windows
         if _m["key"] == "vs":
             _m["text"] += " Нужна видеокарта NVIDIA от 8 ГБ."
 MODE = {m["key"]: m for m in MODES}
@@ -301,6 +311,38 @@ def enqueue(keys: list[str]) -> None:
         if _queue and not (_runner and _runner.is_alive()):
             _runner = threading.Thread(target=_loop, name="setup", daemon=True)
             _runner.start()
+
+
+def auto_parts() -> list[str]:
+    """Parts an enabled mode needs but this machine lacks (a mode got a new part in an update, or it was just turned
+    on in the gear): queued by themselves, the top-bar download ring shows the progress. Not before the wizard is done
+    (it lists the parts itself) and never in tests."""
+    import sys
+    if FAKE or os.environ.get("VG_NO_AUTODL") or not state()["done"] or \
+            any(re.search(r"[\\/]tests[\\/]", a or "") for a in sys.argv[:1]):
+        return []
+    keys = auto_missing()
+    if keys:
+        log("[setup] auto parts:", keys)
+        enqueue(keys)
+    return keys
+
+
+def auto_missing() -> list[str]:
+    from . import prefs
+    modes = prefs.load()["modes"]
+    return [k for m, ks in AUTO_PARTS.items() if modes.get(m) for k in ks if k in COMPONENTS and not installed(k)]
+
+
+def auto_parts_later(delay: float = 0.0) -> None:
+    def go():
+        try:
+            auto_parts()
+        except Exception as e:  # noqa: BLE001
+            log("[setup] auto parts failed:", e)
+    t = threading.Timer(delay, go)
+    t.daemon = True
+    t.start()
 
 
 def _with_needs(keys: list[str]) -> list[str]:
@@ -446,6 +488,26 @@ def _install(key: str, j: dict) -> None:
             raise RuntimeError((grok._st.get("job") or {}).get("error") or "Grok не установился")
     elif k == "gm":
         _install_gm(j)
+    elif k == "router":
+        from . import ve_route
+        if IS_WIN:
+            url, sub, name, size = ROUTER_GGUF
+            d = ve_route.MODELS / sub
+            d.mkdir(parents=True, exist_ok=True)
+            stop = threading.Event()
+
+            def meter():
+                while not stop.wait(2):
+                    j.update(pct=min(99, int(100 * _dir_bytes(d) / size)), msg="качаю нейронку")
+            threading.Thread(target=meter, daemon=True).start()
+            try:
+                _llm()._http_resume(url, d / name, size)
+            finally:
+                stop.set()
+        else:
+            _hf(key, c["repo"], ve_route.MODELS / c["dir"], c["bytes"], j)
+        if not installed(key):
+            raise RuntimeError("нейронка не скачалась — проверь интернет и нажми ещё раз")
     elif k == "vc":
         from . import prefs
         prefs.start_install("vc")

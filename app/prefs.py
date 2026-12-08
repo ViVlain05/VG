@@ -170,6 +170,11 @@ def save(modes: dict) -> dict:
     if modes.get("cc") and not any(_engines_from(cur.get("engines")).values()):
         cur["engines"] = {**_engines_from(cur.get("engines")), "claude": True}
     write_json(PREFS_F, cur)
+    try:                                       # a mode just turned on gets its missing parts (VE → its local model)
+        from . import setup
+        setup.auto_parts_later(1.0)
+    except Exception:  # noqa: BLE001
+        pass
     return {"modes": modes}
 
 

@@ -1514,6 +1514,14 @@ body.mode-cc.cc-panel-open .ccsk { opacity:1; transform:none; pointer-events:aut
 .tp input:focus, .tp select:focus, .tp textarea:focus { border-color:#4a5687; }
 .tp :disabled { opacity:.6; }
 .tbool input { accent-color:#cfd8ff; }
+.trng { display:inline-flex; align-items:center; gap:8px; }
+.tp .trng input[type=range] { width:130px; padding:0; border:0; background:none; accent-color:#a99cff; }
+.trng b { min-width:34px; color:var(--fg); font-weight:600; font-size:12.5px; }
+.tsug { margin:8px 0 0 31px; padding:8px 10px; border-radius:10px; background:#111522; border:1px solid #232a44; font-size:12px; color:#aab0c8; }
+.tsugh { color:#8a90a8; margin-bottom:4px; }
+.tsugr { display:grid; grid-template-columns:minmax(90px,1.4fr) 1fr .8fr .8fr 1fr; gap:8px; padding:2px 0; }
+.tsugr b { color:#dfe3f5; font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tstep.done .tsug { display:none; }
 .tverd { display:block; margin:7px 0 0 31px; font-size:12px; border-radius:7px; padding:4px 8px; }
 .tverd.ok { color:var(--ok); background:#15241b; }
 .tverd.ask { color:#e8c46a; background:#221e12; }

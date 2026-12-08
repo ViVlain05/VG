@@ -42,6 +42,7 @@ def create_app() -> Flask:
     if sync.cfg().get("on"):
         sync.start()
         sync.kick()
+    setup.auto_parts_later(20.0)      # parts an update added to enabled modes (VE's local model) download by themselves
     from . import chats_io            # chats from ChatGPT / Grok / Claude: import, export, reading the sites
     app.register_blueprint(chats_io.blueprint())
     chats_io.start()
@@ -160,6 +161,11 @@ def shutdown_all() -> None:
     try:
         from . import local_llm
         local_llm.shutdown()              # unload the local model (12+ GB) when VG quits
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from . import ve_route
+        ve_route.shutdown()               # the VE «распознаватель» (Qwen 4B)
     except Exception:  # noqa: BLE001
         pass
     try:

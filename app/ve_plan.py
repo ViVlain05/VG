@@ -61,7 +61,9 @@ def _dur(text: str) -> float | None:
 
 RULES: list[tuple[str, str]] = [
     ("download", r"скача\w*|загрузи\w*|закача\w*"),
-    ("topaz_video", r"топаз\w*|topaz|апскейл\w*|upscale|увеличь\s+(?:разреш|качеств)\w*|улучш\w*\s+качеств\w*|в\s+4\s?[кk]\b|шумодав\w*|убери\s+шум\w*|денойз\w*|denoise"),
+    ("topaz_video", r"топаз\w*|topaz|апскейл\w*|апск[еэ]йл\w*|upscale\w*|увелич\w*\s+(?:разреш|качеств)\w*|увелич\w*\s+(?:\w+\s+)?в\s+(?:[24]|два|четыре)\s*раза?|улучш\w*\s+(?:качеств|картинк|видео)\w*|"
+                    r"(?:в|до)\s+4\s?[кk]\b|\b4\s?[кk]\b|2160p?|\buhd\b|шумодав\w*|убери\s+шум\w*|денойз\w*|denoise|"
+                    r"плавн\w*|slow\s?-?mo\w*|слоу\s?-?мо\w*|интерпол\w*|дорис\w*"),
     ("sync", r"синхрон\w*|синк\w*|sync|plural\s*eyes|плюрал\w*"),
     ("remove_silence", r"(?:убери|вырежи|удали|выкин\w*|убрать|вырезать)\s+(?:все\s+)?(?:паузы|тишин\w*)|без\s+пауз|джамп\s*кат\w*|jump\s*cut"),
     ("split_silence", r"по\s+(?:паузам|тишине)|по\s+фразам"),
@@ -88,7 +90,8 @@ FILLER = (r"\b(?:и|а|потом|после|затем|этого|этот|эт
           r"тут|там|здесь|вот|который|которые|это|чтобы|нужно|надо|можно|хочу|ну|короче|просто|ещё|еще|только|сразу|вс[её]х?|"
           r"камер\w*|звук\w*|аудио|запис\w*|вместе|друг|другом|отдельно|кажд\w*|часть|части|сохрани|положи|рядом|программ\w*|сек\w*|мин\w*|раза?|раз|потом|затем|него|неё|них|выровня\w*|монтаж\w*|премьер\w*|давинчи|"
           r"напиши|выпиши|расставь|составь|дай|покажи|ютуб\w*|youtube|описани\w*|ссылк\w*|видос\w*|всю|весь|целиком|оттуда|"
-          r"мой|мои|моё|моего|своего|свой|свои|текст\w*|главн\w*|основн\w*)\b")
+          r"мой|мои|моё|моего|своего|свой|свои|текст\w*|главн\w*|основн\w*|fps|фпс|детал\w*|разрешени\w*|качеств\w*|"
+          r"секунд\w*|кадр\w*|медленн\w*|сильн\w*|слабо|немного|чуть|побольше|поменьше|режим\w*|hevc|prores|прорез\w*)\b")
 
 
 def rules_plan(text: str, inputs: list | None = None) -> dict:
@@ -139,6 +142,16 @@ def rules_plan(text: str, inputs: list | None = None) -> dict:
         hits.append((-1, "download", {}))
     if any(a == "sync" for _, a, _ in hits):
         hits = [h for h in hits if not (h[1] == "premiere_xml")]          # sync already writes the multicam XML
+    if any(a == "topaz_video" for _, a, _ in hits):                    # «в 2 раза плавнее, 60 кадров, до 4К» belong to Topaz
+        drop = set()
+        if re.search(r"плавн|slow|слоу|замедл", clean):
+            drop.add("speed")
+        if re.search(r"кадр\w*\s+в\s+сек|\d+\s*кадр", clean) and not re.search(r"скриншот|превью|стоп-?кадр|кадры\s+(?:из|каждые)", clean):
+            drop.add("frames")
+        conv = re.sub(r"(?:в|до)\s+(?:1080|720|2160|1440)p?\b|\b4\s?[кk]\b", " ", clean)
+        if not re.search(dict(RULES)["convert"], conv, re.I):
+            drop.add("convert")
+        hits = [h for h in hits if h[1] not in drop]
     if any(a == "remove_silence" for _, a, _ in hits):
         hits = [h for h in hits if h[1] != "split_silence"]
     if any(a == "cut" for _, a, _ in hits) and any(a == "concat" for _, a, _ in hits):
@@ -151,8 +164,6 @@ def rules_plan(text: str, inputs: list | None = None) -> dict:
             prm["urls"] = links
         if a == "split_parts" and prm.get("every"):
             prm["n"] = None
-        if a == "topaz_video" and prm.get("height"):
-            prm["scale"] = None
         steps.append({"action": a, "params": prm})
     # what we did not understand
     rest = list(clean)
@@ -173,6 +184,51 @@ def _order_key(a: str) -> int:
     return ORDER_FIRST.get(a, ORDER_LAST.get(a, 50))
 
 
+def topaz_params(t: str) -> dict:
+    """«апскейл до 4К, в 2 раза плавнее, 60 fps, дорисовка 40» → res / slowmo / fps / details / model / codec."""
+    p: dict = {}
+    if re.search(r"шум|denoise|денойз|nyx", t):
+        p.update(mode="denoise", res="как есть")
+    if re.search(r"\b4\s?[кk]\b|2160|4096|\buhd\b", t):
+        p["res"] = "4K"
+    elif re.search(r"1440|\b2\s?[кk]\b", t):
+        p["res"] = "1440p"
+    elif re.search(r"1080|full\s?hd|фулл?\s?hd", t):
+        p["res"] = "1080p"
+    else:
+        mm = re.search(rf"(?:увелич\w*|апск[еэ]йл\w*|upscale\w*)\s+(?:\w+\s+)?(?:в\s+)?{NUM}\s*(?:раза?|x|х)\b|"
+                       rf"\b(?:x|х)\s?([24])\b|\b([24])\s?(?:x|х)\b", t)
+        if mm:
+            n = mm.group(1) or mm.group(2) or mm.group(3)
+            p["res"] = "x4" if _num(n) >= 3 else "x2"
+    mm = re.search(rf"(?:в\s+)?{NUM}\s*раза?\s+(?:\w+\s+)?(?:плавн|медлен|замедл|slow)\w*|(?:замедл|плавн)\w*\s+(?:\w+\s+)?в\s+{NUM}\s*раза?", t)
+    if mm:
+        p["slowmo"] = str(int(max(1, min(8, _num(mm.group(1) or mm.group(2))))))
+    elif re.search(r"плавн|slow\s?-?mo|слоу\s?-?мо|замедл", t) and not re.search(r"\d+\s*(?:fps|к/с|кадр)", t):
+        p["slowmo"] = "2"
+    mm = re.search(r"\b(\d{2,3}(?:[.,]\d+)?)\s*(?:fps|фпс|к/с|кадр\w*\s+в\s+сек)", t)
+    if mm:
+        p["fps"] = _num(mm.group(1))
+    mm = re.search(r"дорис\w*\s+(?:деталей\s+)?(?:на\s+)?(\d{1,3})\s*%?", t)
+    if mm:
+        p["details"] = max(0, min(100, int(mm.group(1))))
+    elif re.search(r"(?:сильн|максим|мощн|побольше)\w*\s+дорис|дорис\w*\s+(?:побольше|посильнее|максим)", t):
+        p["details"] = 70
+    elif re.search(r"(?:слаб|немного|чуть|аккуратн)\w*\s+дорис|дорис\w*\s+(?:поменьше|слаб|немного|чуть)", t):
+        p["details"] = 25
+    if re.search(r"лиц|iris", t):
+        p["model"] = "iris-3"
+    elif re.search(r"анимац|мульт|графи[кч]", t):
+        p["model"] = "ghq-5"
+    if re.search(r"h\.?265|hevc", t):
+        p["codec"] = "hevc"
+    elif re.search(r"h\.?264|\bmp4\b", t):
+        p["codec"] = "h264"
+    elif re.search(r"prores|прорез", t):
+        p["codec"] = "prores"
+    return p
+
+
 def params_for(action: str, t: str, m) -> dict:
     p: dict = {}
     if action == "split_parts":
@@ -184,19 +240,7 @@ def params_for(action: str, t: str, m) -> dict:
             p["every"] = A.tc(d).replace(".00", "")
             p.pop("n", None)
     elif action == "topaz_video":
-        if re.search(r"шум|denoise|денойз|nyx", t):
-            p.update(mode="denoise", model="nyx-3", scale="1")
-        if re.search(r"4\s?[кk]\b|2160|4096|uhd", t):
-            p.update(height=2160, mode="upscale")
-            if p.get("model") == "nyx-3":
-                p["model"] = "prob-4"
-        elif re.search(r"1080|full\s?hd|фулл?\s?hd", t):
-            p.update(height=1080, mode="upscale")
-        mm = re.search(r"(?:в|x|х)\s?([24])\s?(?:раза|x|х)?\b", t)
-        if mm and not p.get("height") and re.search(r"увелич|апскейл|upscale|раза|x\d|х\d", t):
-            p["scale"] = mm.group(1)
-        if re.search(r"лиц|iris", t):
-            p["model"] = "iris-3"
+        p.update(topaz_params(t))
     elif action == "convert":
         for fmt in ("mov", "webm", "mkv", "gif", "mp4"):
             if re.search(rf"\b{fmt}\b", t) or (fmt == "gif" and "гиф" in t):

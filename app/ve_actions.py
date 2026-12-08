@@ -1018,23 +1018,122 @@ def topaz_env(pr: dict) -> dict:
     return {"TVAI_MODEL_DIR": str(app / "Contents/Resources/models"), "TVAI_MODEL_DATA_DIR": str(data)}
 
 
-def topaz_filter(p: dict) -> tuple[str, str]:
-    """-> (ffmpeg -vf, short tag for the file name)."""
+TOPAZ_RES = {"4K": 2160, "1440p": 1440, "1080p": 1080, "x2": -2, "x4": -4, "как есть": 0}
+TOPAZ_FI = {"apo-8": "Apollo — замедление", "chr-2": "Chronos — смена FPS", "chf-3": "Chronos Fast — быстро"}
+
+
+def topaz_auto_model(height: int) -> str:
+    """Topaz's own advice by source height: SD → Iris (faces, weak sources); HD/FHD → Proteus; above → Proteus too."""
+    return "iris-3" if height and height <= 480 else "prob-4"
+
+
+def _f(v, default: float = 0.0) -> float:
+    try:
+        return float(v) if v not in (None, "") else default
+    except (TypeError, ValueError):
+        return default
+
+
+def topaz_plan(info: dict, p: dict) -> dict:
+    """What Topaz will do with ONE source (shown per file in the task card, used by the run). info = probe()."""
+    w, h = int(info.get("width") or 0), int(info.get("height") or 0)
+    fps = float(info.get("fps") or 0)
     denoise = p.get("mode") == "denoise"
-    model = str(p.get("model") or ("nyx-3" if denoise else "prob-4"))
-    height = int(float(p.get("height") or 0))
-    scale = int(float(p.get("scale") or (1 if denoise else 2)))
-    opts = [f"model={model}", "device=-2", "vram=0.9", "instances=0"]
-    opts += [f"scale=0", f"h={height}"] if height else [f"scale={scale}"]
+    res = str(p.get("res") or ("как есть" if denoise else "4K"))
+    if p.get("height") and not p.get("res"):                     # old plans: «height» / «scale»
+        res = {2160: "4K", 1440: "1440p", 1080: "1080p"}.get(int(_f(p["height"])), "4K")
+    elif p.get("scale") and not p.get("res") and not p.get("height"):
+        res = {"1": "как есть", "2": "x2", "4": "x4"}.get(str(p["scale"]), "x2")
+    model = str(p.get("model") or "auto")
+    if model == "auto":
+        model = "nyx-3" if denoise else topaz_auto_model(h)
+    target = TOPAZ_RES.get(res, 2160)
+    short = min(w, h) if w and h else h
+    if target > 0 and short:
+        factor = target / short
+        ow, oh = (round(w * factor / 2) * 2, round(h * factor / 2) * 2) if w else (0, target)
+    elif target < 0:
+        factor = float(-target)
+        ow, oh = w * -target, h * -target
+    else:
+        factor, ow, oh = 1.0, w, h
+    scale = 1 if factor <= 1.0 else (2 if factor <= 2.0 else 4)
+    slowmo = max(1.0, min(16.0, _f(p.get("slowmo"), 1.0)))
+    out_fps = _f(p.get("fps"))
+    fi = str(p.get("fi_model") or "")
+    if slowmo > 1 or (out_fps and abs(out_fps - fps) > 0.01):
+        fi = fi if fi in TOPAZ_FI else ("apo-8" if slowmo > 1 else "chr-2")
+    else:
+        fi = ""
+    return {"model": model, "scale": scale, "w": ow, "h": oh, "src": f"{w}x{h}" if w else "?", "fps": fps,
+            "out_fps": out_fps or fps, "slowmo": slowmo, "fi": fi, "factor": round(factor, 2),
+            "details": p.get("details")}
+
+
+def topaz_filter(p: dict, info: dict | None = None) -> tuple[str, str]:
+    """-> (ffmpeg -vf, short tag for the file name). Interpolation first (cheaper at the source size), then the
+    upscale by the model's own 1/2/4x, then an exact lanczos resize to the target (4K = 2160 on the short side)."""
+    pl = topaz_plan(info or {}, p)
+    chain = []
+    if pl["fi"]:
+        fo = [f"model={pl['fi']}", f"slowmo={pl['slowmo']:g}", "device=-2", "vram=0.9", "instances=0"]
+        if pl["out_fps"] and pl["out_fps"] != pl["fps"]:
+            fo.append(f"fps={pl['out_fps']:g}")
+        chain.append("tvai_fi=" + ":".join(fo))
+    opts = [f"model={pl['model']}", f"scale={pl['scale']}", "device=-2", "vram=0.9", "instances=0"]
     tuned = False
-    for key in ("noise", "details", "compression", "blur", "halo", "preblur", "grain"):
+    for key in ("noise", "compression", "blur", "halo", "preblur", "grain"):
         if p.get(key) not in (None, ""):
             opts.append(f"{key}={float(p[key]):g}")
             tuned = True
-    if model.startswith("prob") and not tuned:
+    det = p.get("details")
+    if det not in (None, "") and _f(det) > 0:                   # «Дорисовка» 0–100 → recover details 0..1
+        opts.append(f"details={min(1.0, _f(det) / 100):g}")
+        tuned = True
+    if pl["model"].startswith("prob") and not tuned:
         opts.append("estimate=8")                       # Proteus auto-parameters, like the app's «Auto»
-    tag = f"Topaz {model} " + (f"{height}p" if height else f"x{scale}")
-    return "tvai_up=" + ":".join(opts), tag
+    if pl["scale"] > 1 or pl["model"] != "prob-4" or tuned or not pl["fi"]:
+        chain.append("tvai_up=" + ":".join(opts))
+    if pl["w"] and pl["h"] and pl["factor"] not in (1.0, 2.0, 4.0) and pl["factor"] > 0:
+        chain.append(f"scale={pl['w']}:{pl['h']}:flags=lanczos")
+    res = str(p.get("res") or "")
+    tag = f"Topaz {pl['model']}" + (f" {pl['h']}p" if pl["h"] and res not in ("x2", "x4") else f" {res}" if res else "")
+    if pl["slowmo"] > 1:
+        tag += f" slow{pl['slowmo']:g}x"
+    if pl["fi"] and pl["out_fps"] != pl["fps"]:
+        tag += f" {pl['out_fps']:g}fps"
+    return ",".join(chain), tag
+
+
+_probe_cache: dict = {}
+
+
+def probe_cached(p: Path) -> dict:
+    try:
+        key = (str(p), p.stat().st_mtime, p.stat().st_size)
+    except OSError:
+        return {}
+    if key not in _probe_cache:
+        if len(_probe_cache) > 400:
+            _probe_cache.clear()
+        _probe_cache[key] = probe(p)
+    return _probe_cache[key]
+
+
+def topaz_suggest(files: list[Path], p: dict, limit: int = 30) -> list[dict]:
+    """Per-file rows for the task card: «clip.mp4 · 1280x720 25 → 3840x2160 · Proteus · плавнее 2x»."""
+    rows = []
+    for f in [x for x in files if kind_of(x) == "video"][:limit]:
+        pl = topaz_plan(probe_cached(f), p)
+        out = f"{pl['w']}x{pl['h']}" if pl["w"] else "?"
+        extra = []
+        if pl["slowmo"] > 1:
+            extra.append(f"плавнее {pl['slowmo']:g}x")
+        if pl["fi"] and pl["out_fps"] != pl["fps"]:
+            extra.append(f"{pl['out_fps']:g} fps")
+        rows.append({"name": f.name, "src": f"{pl['src']} · {pl['fps']:g} fps", "out": out,
+                     "model": TOPAZ_MODELS.get(pl["model"], pl["model"]).split(" — ")[0], "extra": " · ".join(extra)})
+    return rows
 
 
 def a_topaz_video(ctx: Ctx, files: list[Path], p: dict) -> list[Path]:
@@ -1042,16 +1141,22 @@ def a_topaz_video(ctx: Ctx, files: list[Path], p: dict) -> list[Path]:
     if not pr["found"]:
         raise StepError("Topaz Video не найден в " + ("Program Files" if IS_WIN else "/Applications"))
     srcs = _need(files, "видео", ("video",))
-    vf, tag = topaz_filter(p)
     codec = str(p.get("codec") or "prores")
     res = []
     for k, s in enumerate(srcs):
+        info = probe(s)
+        vf, tag = topaz_filter(p, info)
+        pl = topaz_plan(info, p)
         ext = ".mov" if codec.startswith("prores") else ".mp4"
         out = ctx.out(f"{s.stem} ({tag}){ext}")
-        cmd = [pr["path"], "-i", str(s), "-map", "0:v:0", "-map", "0:a?", "-vf", vf] + vcodec_args(codec, "high", ff=pr["path"]) + \
-              (["-c:a", "pcm_s16le"] if ext == ".mov" else ["-c:a", "aac", "-b:a", "256k"]) + _faststart(out) + [str(out)]
+        audio = [] if pl["slowmo"] > 1 else (["-map", "0:a?"] + (["-c:a", "pcm_s16le"] if ext == ".mov" else ["-c:a", "aac", "-b:a", "256k"]))
+        cmd = [pr["path"], "-i", str(s), "-map", "0:v:0"] + audio[:2] + ["-vf", vf] + vcodec_args(codec, "high", ff=pr["path"]) + \
+              audio[2:] + _faststart(out) + [str(out)]
+        ctx.say(f"Topaz {k + 1}/{len(srcs)}: {s.name} {pl['src']} → {pl['w']}x{pl['h']} · {pl['model']}"
+                + (f" · {pl['fi']} slowmo {pl['slowmo']:g}" if pl["fi"] else ""))
         try:
-            run_proc(ctx, cmd, probe(s)["duration"], f"Topaz: {s.name}", k / len(srcs), 1 / len(srcs), env=topaz_env(pr))
+            run_proc(ctx, cmd, info["duration"] * pl["slowmo"], f"Topaz {k + 1}/{len(srcs)}: {s.name}", k / len(srcs), 1 / len(srcs),
+                     env=topaz_env(pr))
         except StepError as e:
             low = str(e).lower()
             if any(w in low for w in ("auth", "login", "token", "licen", "unauthor")):
@@ -1311,13 +1416,19 @@ CATALOG: dict[str, dict] = {
                            P("focus", "На что обратить внимание", "text", default="")],
                 "desc": "по расшифровке — суть видео: коротко + главные мысли списком (.md), через языковую модель; "
                         "length кратко|подробно, focus — на что смотреть"},
-    "topaz_video": {"label": "Topaz Video", "fn": a_topaz_video, "heavy": True, "media": True, "program": "topaz_video",
-                    "params": [P("mode", "Режим", "select", options=["upscale", "denoise"], default="upscale"),
-                               P("model", "Модель", "select", options=list(TOPAZ_MODELS), default="prob-4"),
-                               P("scale", "Увеличение", "select", options=["1", "2", "4"], default="2"),
-                               P("height", "или до высоты (2160 = 4K)", "int"),
+    "topaz_video": {"label": "Апскейл (Topaz Video)", "fn": a_topaz_video, "heavy": True, "media": True, "program": "topaz_video",
+                    "suggest": True,
+                    "params": [P("res", "Разрешение", "select", options=list(TOPAZ_RES), default="4K"),
+                               P("slowmo", "Плавнее (замедление)", "select", options=["1", "2", "4", "8"], default="1"),
+                               P("fps", "FPS (пусто — как есть)", "float"),
+                               P("details", "Дорисовка деталей (0 — авто)", "range", default=0, min=0, max=100, step=5),
+                               P("model", "Модель", "select", options=["auto"] + list(TOPAZ_MODELS), default="auto"),
+                               P("mode", "Режим", "select", options=["upscale", "denoise"], default="upscale"),
                                P("codec", "Кодек результата", "select", options=["prores", "hevc", "h264"], default="prores")],
-                    "desc": "Topaz Video через его ffmpeg (tvai_up): mode upscale|denoise, model, scale или height"},
+                    "desc": "апскейл / улучшение видео в Topaz Video (каждый файл по очереди): res 4K|1440p|1080p|x2|x4|как есть "
+                            "(по умолчанию 4K); slowmo — во сколько раз плавнее/медленнее (интерполяция кадров, «в 2 раза плавнее» = 2); "
+                            "fps — новая частота кадров (60 = плавные 60 к/с без замедления); details 0–100 — дорисовка деталей "
+                            "(0 = авто); model auto = подобрать под каждый файл; mode denoise — шумодав"},
     "premiere_xml": {"label": "XML для Premiere", "fn": a_premiere_xml, "heavy": False, "media": False,
                      "params": [P("mode", "Раскладка", "select", options=["sequence", "stack"], default="sequence"), P("name", "Имя секвенции", "text")],
                      "desc": "FCP7 XML: sequence — подряд, stack — каждый файл на своей дорожке"},

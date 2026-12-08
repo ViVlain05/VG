@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import shutil
 import subprocess
 import sys
@@ -90,9 +91,14 @@ class Api:
             if paths:
                 return {"files": paths}
             rich = any(t in types for t in ("public.html", "public.rtf", "Apple HTML pasteboard type"))
-            has_text = "public.utf8-plain-text" in types
+            text = str(pb.stringForType_("public.utf8-plain-text") or "")
+            html = str(pb.stringForType_("public.html") or "")
             img = next((t for t in ("public.png", "public.tiff", "public.jpeg") if t in types), None)
-            if img and not (rich and has_text):
+            # «Копировать изображение» in Safari / Chrome = the picture + an <img> tag (+ its address as text):
+            # that is an image, not rich text. Only real text copies (words around it) stay text.
+            only_img = bool(re.fullmatch(r"\s*(?:<meta[^>]*>)?\s*<img\b[^>]*>\s*", html, re.I)) or \
+                bool(re.fullmatch(r"\s*https?://\S+\s*", text)) or not text.strip()
+            if img and (not rich or only_img):
                 data = pb.dataForType_(img)
                 if data is not None and img == "public.tiff":
                     rep = NSBitmapImageRep.imageRepWithData_(data)
@@ -101,6 +107,14 @@ class Api:
                     from . import drops
                     p = drops.save_bytes(bytes(data), "clipboard")
                     return {"files": [str(p)]}
+            if not img and only_img and html:              # only the tag came (some browsers): fetch the picture by its address
+                m = re.search(r"<img\b[^>]*\bsrc=[\"']([^\"']+)", html, re.I)
+                if m and m.group(1).startswith(("http://", "https://")):
+                    from . import drops
+                    try:
+                        return {"files": [str(drops.fetch(m.group(1)))]}
+                    except Exception as exc:  # noqa: BLE001
+                        print("paste fetch error", exc, flush=True)
         except Exception as exc:  # noqa: BLE001
             print("paste_any error", exc, flush=True)
         return {"text": self.paste()}

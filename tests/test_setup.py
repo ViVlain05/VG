@@ -109,6 +109,21 @@ def test_done_and_owner():
     print("owner ok")
 
 
+def test_auto_parts():
+    """VE on → its local model (Qwen 4B) is a part of VE and downloads by itself after an update (top-bar ring)."""
+    assert "ve_router" in parts(["ve"])
+    from app import prefs
+    prefs.save({**prefs.load()["modes"], "ve": True})
+    assert setup.auto_missing() == ["ve_router"]
+    assert setup.auto_parts() == []                       # never in tests (FAKE / tests path)
+    setup.enqueue(setup.auto_missing())
+    jobs = C.get("/api/setup/jobs").get_json()["jobs"]
+    assert any(j["key"] == "ve_router" and j["title"] == "Нейронка VE" for j in jobs) or setup.installed("ve_router"), jobs
+    wait(lambda: setup.installed("ve_router"), msg="router install")
+    assert setup.auto_missing() == []
+    print("auto parts ok")
+
+
 if __name__ == "__main__":
     test_fresh()
     test_cc_soon()
@@ -116,4 +131,5 @@ if __name__ == "__main__":
     test_install()
     test_probe()
     test_done_and_owner()
+    test_auto_parts()
     print("all ok")

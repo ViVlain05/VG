@@ -88,7 +88,30 @@ def test_rules():
         assert [s["action"] for s in r["steps"]] == acts, (text, r["steps"])
         assert r["confidence"] == 1.0, (text, r["unknown"])
     r = PL.rules_plan("прогони через топаз в 4К, потом нарежь на 3 части")
-    assert r["steps"][0]["params"]["height"] == 2160 and r["steps"][1]["params"]["n"] == 3
+    assert r["steps"][0]["params"]["res"] == "4K" and r["steps"][1]["params"]["n"] == 3
+    up = {
+        "апскейл до 4К и в 2 раза плавнее": {"res": "4K", "slowmo": "2"},
+        "сделай апскейл, 60 кадров в секунду": {"res": "4K", "fps": 60.0},
+        "увеличь в 2 раза через топаз, дорисовка 40": {"res": "x2", "details": 40},
+        "замедли в 4 раза плавно, до 1080": {"res": "1080p", "slowmo": "4"},
+        "апскейл 4к, сильная дорисовка, hevc": {"details": 70, "codec": "hevc"},
+    }
+    for text, want in up.items():
+        r = PL.rules_plan(text)
+        assert [s["action"] for s in r["steps"]] == ["topaz_video"], (text, r["steps"])
+        p = r["steps"][0]["params"]
+        assert all(p.get(k) == v for k, v in want.items()), (text, p)
+        assert r["confidence"] == 1.0, (text, r["unknown"])
+    from app import ve_actions as A_
+    info = {"width": 1280, "height": 720, "fps": 25.0}
+    pl = A_.topaz_plan(info, {"res": "4K"})
+    assert (pl["w"], pl["h"], pl["scale"], pl["model"]) == (3840, 2160, 4, "prob-4"), pl
+    vf, tag = A_.topaz_filter({"res": "4K", "slowmo": "2", "details": 40}, info)
+    assert vf.startswith("tvai_fi=model=apo-8:slowmo=2") and "scale=4" in vf and "details=0.4" in vf and vf.endswith("scale=3840:2160:flags=lanczos"), vf
+    vert = A_.topaz_plan({"width": 1080, "height": 1920, "fps": 30}, {"res": "4K"})
+    assert (vert["w"], vert["h"], vert["scale"]) == (2160, 3840, 2), vert
+    assert A_.topaz_plan({"width": 640, "height": 360}, {})["model"] == "iris-3"
+    assert "fps=60" in A_.topaz_filter({"fps": 60}, info)[0]
     r = PL.rules_plan("вырежи с 1:20 до 3:45 и 10:00-12:30, склей")
     assert r["steps"][0]["params"]["ranges"] == [["1:20", "3:45"], ["10:00", "12:30"]] and r["steps"][0]["params"]["join"]
     assert PL.rules_plan("перекрась небо в фиолетовый")["confidence"] == 0.0
@@ -256,6 +279,39 @@ def test_llm_brains():
     print("llm brains ok")
 
 
+def test_router():
+    """The local «распознаватель» (Qwen 4B) plans every VE prompt; podcasts by link go to the Claude Code pipeline."""
+    from app import ve_route as R
+    moved = []
+    VT.PIPELINE = lambda text: (moved.append(text) or "jFAKE")
+    R.ASK = lambda p: '{"route":"task","steps":[{"action":"topaz_video","params":{"res":"4K","slowmo":"2"}}],"question":""'   # a «}» lost
+    try:
+        r = C.post("/ve/api/submit", json={"text": "сделай красиво: в 2 раза плавнее и до 4К", "inputs": [str(CAM)]}).get_json()["task"]
+        if r["state"] == "planning":
+            r = wait_task(r["id"], ("ready",), 10)
+        assert r["brain"]["id"] == "router" and [s["action"] for s in r["plan"]] == ["topaz_video"], r
+        st = r["plan"][0]
+        assert st["params"]["res"] == "4K" and str(st["params"]["slowmo"]) == "2", st
+        if A.programs()["topaz_video"]["found"]:
+            assert st["suggest"] and st["suggest"][0]["name"] == CAM.name and "плавнее 2x" in st["suggest"][0]["extra"], st
+        # a podcast link -> the pipeline job, the task card disappears
+        R.ASK = lambda p: '{"route":"podcast","steps":[]}'
+        r = C.post("/ve/api/submit", json={"text": "https://disk.yandex.ru/d/abc подкаст Иван, выпуск 3"}).get_json()
+        assert moved and "подкаст Иван" in moved[-1], (r, moved)
+        assert all("подкаст Иван" not in (x.get("text") or "") for x in C.get("/ve/api/tasks").get_json()["tasks"])
+        # «скачай» by link is NOT a podcast even if the model says so
+        r = C.post("/ve/api/submit", json={"text": "https://www.instagram.com/reel/xyz скачай"}).get_json()["task"]
+        if r["state"] == "planning":
+            r = wait_task(r["id"], ("ready",), 10)
+        assert len(moved) == 1 and [s["action"] for s in r["plan"]] == ["download"], r
+        assert R.balance('{"a":[{"b":1}],"c":""') == '{"a":[{"b":1}],"c":""}'
+        assert json.loads(R.balance('{"s":[{"x":{"y":1}],"q":""}'))["s"][0]["x"]["y"] == 1
+    finally:
+        R.ASK = None
+        VT.PIPELINE = None
+    print("router ok")
+
+
 def test_catalog_and_restart():
     c = C.get("/ve/api/task/catalog").get_json()
     assert {x["id"] for x in c["catalog"]} >= {"cut", "split_parts", "split_silence", "convert", "compress", "extract_audio", "sync",
@@ -287,6 +343,7 @@ if __name__ == "__main__":
     test_render_wait_and_cancel()
     test_shell_guard()
     test_llm_brains()
+    test_router()
     test_catalog_and_restart()
     test_sync_action()
     print("all ok")

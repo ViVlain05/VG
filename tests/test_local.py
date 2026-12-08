@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 HOME = tempfile.mkdtemp(prefix="vgloc")
 os.environ["HOME"] = HOME
+os.environ["VG_NO_AUTODL"] = "1"            # no real model downloads from the auto-parts check
 _sup = Path(HOME) / "Library" / "Application Support" / "VG"      # the owner's Mac (Claude Code on), wizard done
 _sup.mkdir(parents=True, exist_ok=True)
 (_sup / "setup.json").write_text('{"done": true, "owner": true}')

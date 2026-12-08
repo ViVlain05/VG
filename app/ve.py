@@ -1425,7 +1425,16 @@ def _cut_local(j: Job, d: Path, model: str, transcript: Path | None, out_xml: Pa
 
 
 def _parse_text(text: str) -> dict:
-    """Claude in the VM when it is already up (no booting Windows just for a phrase), then Codex, then the rules."""
+    """The local «распознаватель» (Qwen 4B) first; else Claude in the VM when it is already up (no booting Windows just
+    for a phrase), then Codex, then the rules."""
+    try:
+        from . import ve_route
+        if ve_route.ready()[0]:
+            p = parse_llm(text, lambda pr: ve_route.ask(pr, timeout=90))
+            if p:
+                return p
+    except Exception as e:  # noqa: BLE001
+        log("[ve] local parse failed:", e)
     try:
         st = cut_backend(probe_guest=False, where="vm")        # parsing a phrase: only an already running VM
         vm = st.get("vm")
@@ -1696,11 +1705,20 @@ def api_submit():
     text = (body.get("text") or "").strip()
     inputs = [str(x) for x in (body.get("inputs") or [])]
     mode = body.get("mode") or "auto"            # auto | task | pipeline
-    if mode == "task" or (mode == "auto" and ve_task.wants_task(text, inputs)):
+    want = mode == "task" or (mode == "auto" and ve_task.wants_task(text, inputs))
+    routed = False
+    if not want and mode == "auto" and text:
+        from . import ve_route                    # the local «распознаватель» decides: VG steps or a Claude Code podcast cut
+        routed = ve_route.ready()[0]
+    if want or routed:
         if not text and not inputs:
             return jsonify(ok=False, error="Напиши задачу и добавь файлы, папку или ссылку")
         t = ve_task.new_task(text, inputs)
+        if routed:
+            t.d["auto_route"] = True
         ve_task.plan_async(t, "auto")
+        if t.d.get("moved_to") and t.d["moved_to"] in JOBS:
+            return jsonify(ok=True, job=JOBS[t.d["moved_to"]].pub(), heuristic=False)
         return jsonify(ok=True, task=t.pub())
     if not text:
         return jsonify(ok=False, error="Вставь ссылку и напиши, что это за проект")

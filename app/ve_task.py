@@ -92,6 +92,12 @@ def brains() -> dict:
     """Which planners are usable right now without booting Windows or loading a big model."""
     out = {"rules": {"label": "Правила VG", "ready": True}}
     try:
+        from . import ve_route
+        ok, why = ve_route.ready()
+        out["router"] = {"label": ve_route.LABEL, "ready": ok, "why": why}
+    except Exception as e:  # noqa: BLE001
+        out["router"] = {"label": "Локальная нейронка", "ready": False, "why": str(e)}
+    try:
         from . import ve
         snap = dict(ve.LLM_SNAP)
         out["claude"] = {"label": "Claude (Windows)", "ready": bool(snap.get("vm_state") == "running" and snap.get("vpn_ok")
@@ -232,6 +238,14 @@ class Task:
         d["log"] = self.d.get("log", [])[-14:]
         d["out_exists"] = bool(self.d.get("out_dir") and Path(self.d["out_dir"]).exists())
         d["needs"], d["engine_now"] = needs_of(self)
+        if any(A.CATALOG.get(s.get("action"), {}).get("suggest") and s.get("status") != "done" for s in d.get("plan", [])):
+            try:
+                files = A.expand_inputs(self.d.get("inputs") or [])
+                d["plan"] = [dict(s, suggest=A.topaz_suggest(files, s.get("params") or {}))
+                             if A.CATALOG.get(s.get("action"), {}).get("suggest") and s.get("status") != "done" else s
+                             for s in d["plan"]]
+            except Exception as e:  # noqa: BLE001
+                log("[ve-task] suggest:", e)
         return d
 
 
@@ -280,17 +294,34 @@ def make_plan(t: Task, brain: str = "auto") -> None:
     links = r["links"]
     chosen, plan, notes, question = "rules", r["steps"], [], ""
     av = brains()
-    order = [brain] if brain not in ("auto", "rules") else (["claude", "codex", "local"] if brain == "auto" and r["confidence"] < 1 else [])
+    # the local «распознаватель» reads every prompt when it is there; the big brains only when it is not and the rules are unsure
+    if brain == "auto":
+        order = ["router"] if av.get("router", {}).get("ready") else (["local", "codex", "claude"] if r["confidence"] < 1 else [])
+    else:
+        order = [] if brain == "rules" else [brain]
     for b in order:
         if not av.get(b, {}).get("ready") and b != "local_load":
             continue
-        t.d["msg"] = f"Планирую: {av[b]['label']}…"
+        t.d["msg"] = f"Распознаю: {av[b]['label']}…"
         try:
-            raw = _ask(b, PL.build_prompt(text, files, links))
-            got = PL.parse_llm_plan(raw)
+            if b == "router":
+                from . import ve_route
+                got = ve_route.route(text, files, links)
+                if got is None:
+                    raise RuntimeError("не понял ответ")
+                got = ve_route.decide(got, r, text, files, links)
+                if got.get("route") == "podcast":
+                    _to_pipeline(t, "нейронка: это монтаж подкаста → Claude Code")
+                    return
+            else:
+                raw = _ask(b, PL.build_prompt(text, files, links))
+                got = PL.parse_llm_plan(raw)
         except Exception as e:  # noqa: BLE001
             notes.append(f"{av[b]['label']}: не ответил ({str(e)[:120]})")
             log("[ve-task] brain failed", b, e)
+            if b == "router" and t.d.get("auto_route") and not wants_task(text, inputs):
+                _to_pipeline(t, "подкаст по ссылке → Claude Code")
+                return
             continue
         if got and (got["steps"] or got["question"]):
             chosen, plan, question = b, got["steps"], got["question"]
@@ -298,6 +329,9 @@ def make_plan(t: Task, brain: str = "auto") -> None:
                 if s["action"] == "download" and not s["params"].get("urls"):
                     s["params"]["urls"] = links
             break
+    if chosen == "rules" and t.d.get("auto_route") and not wants_task(text, inputs):
+        _to_pipeline(t, "подкаст по ссылке → Claude Code")
+        return
     if chosen == "rules" and r["unknown"]:
         hint = "не понял: «" + " ".join(r["unknown"][:8]) + "»"
         smart = [v["label"] for k, v in av.items() if k in ("claude", "codex", "local") and v["ready"]]
@@ -314,6 +348,23 @@ def make_plan(t: Task, brain: str = "auto") -> None:
     t.d.update(plan=[normalize_step(s) for s in plan], brain={"id": chosen, "label": av.get(chosen, {}).get("label", "Правила VG")},
                notes=notes, question=question, unknown=r["unknown"] if chosen == "rules" else [],
                inventory=inventory(inputs), links=links, state="ready", msg="")
+    t.save()
+
+
+PIPELINE = None             # tests: callable(text) -> job id
+
+
+def _to_pipeline(t: Task, why: str) -> None:
+    """The prompt is a podcast / reels cut by link: hand it to the VE pipeline (download → sync → Claude Code cut)."""
+    if PIPELINE:
+        jid = PIPELINE(t.d["text"])
+    else:
+        from . import ve
+        j = ve.new_job(t.d["text"])
+        ve.start_thread(j)
+        jid = j.id
+    log("[ve-task] routed to pipeline:", t.id, "->", jid, why)
+    t.d.update(state="moved", dismissed=True, moved_to=jid, msg=why, brain={"id": "router", "label": why})
     t.save()
 
 

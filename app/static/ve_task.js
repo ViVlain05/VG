@@ -93,6 +93,7 @@ function paramField(step, spec, editable) {
     case "ranges": inp = `<input ${k} value="${esc(rangesToText(v))}" placeholder="1:20–3:45, 10:00–12:30"${dis}>`; break;
     case "list": inp = `<input ${k} value="${esc((v || []).join(", "))}"${dis}>`; break;
     case "textarea": inp = `<textarea ${k} rows="2" spellcheck="false" placeholder="ffmpeg -i {in} … {out}"${dis}>${esc(v ?? "")}</textarea>`; break;
+    case "range": inp = `<span class="trng"><input ${k} type="range" min="${spec.min ?? 0}" max="${spec.max ?? 100}" step="${spec.step ?? 1}" value="${v ?? spec.default ?? 0}"${dis} oninput="this.nextElementSibling.textContent=this.value==0?'авто':this.value"><b>${!v ? "авто" : esc(v)}</b></span>`; break;
     case "int": case "float": inp = `<input ${k} type="number" step="${spec.type === "int" ? 1 : "any"}" value="${v ?? ""}"${dis}>`; break;
     default: inp = `<input ${k} value="${esc(v ?? "")}"${dis}>`;
   }
@@ -103,7 +104,7 @@ function readField(el) {
   if (t === "bool") return el.checked;
   if (t === "ranges") return textToRanges(el.value);
   if (t === "list") return el.value.split(/[,\n]+/).map(x => x.trim()).filter(Boolean);
-  if (t === "int") return el.value === "" ? null : parseInt(el.value, 10);
+  if (t === "int" || t === "range") return el.value === "" ? null : parseInt(el.value, 10);
   if (t === "float") return el.value === "" ? null : parseFloat(el.value);
   return el.value;
 }
@@ -113,7 +114,7 @@ const editableState = (t) => ["ready", "error", "cancelled"].includes(t.state);
 function sig(t) {
   return JSON.stringify([t.state, t.brain, t.notes, t.question, t.out_dir, t.results, t.inputs, t.allow_render, t.error, t.manual,
     t.needs, t.engine_now, t.auto_run,
-    t.plan.map(s => [s.id, s.action, s.status, s.params, s.verdict, s.error, (s.outputs || []).length, s.preview])]);
+    t.plan.map(s => [s.id, s.action, s.status, s.params, s.verdict, s.error, (s.outputs || []).length, s.preview, s.suggest])]);
 }
 
 /* ---------- requirement cards: «для этого нужно скачать / подключить X» ---------- */
@@ -171,6 +172,7 @@ function stepHtml(t, s, i, editable) {
     </div>
     ${s.status === "running" ? `<div class="bar"><i style="width:${s.pct || 0}%"></i></div>` : ""}
     ${fields ? `<div class="tps">${fields}</div>` : ""}${verdict}
+    ${(s.suggest || []).length ? `<div class="tsug"><div class="tsugh">Под каждый файл${s.params.model === "auto" ? " (модель подобрана сама)" : ""}:</div>${s.suggest.map(r => `<div class="tsugr"><b title="${esc(r.name)}">${esc(mid(r.name))}</b><span>${esc(r.src)}</span><span>→ ${esc(r.out)}</span><span>${esc(r.model)}</span><span>${esc(r.extra || "")}</span></div>`).join("")}</div>` : ""}
     ${s.status === "done" && s.preview ? `<div class="tprev">${esc(s.preview)}</div>${(s.outputs || []).slice(0, 1).map(p => `<div class="tprevb"><button class="btn ghost" data-a="openfile" data-p="${esc(p)}">Открыть</button><button class="btn ghost" data-a="reveal" data-p="${esc(p)}">Показать в папке</button></div>`).join("")}` : ""}
   </div>`;
 }
@@ -186,7 +188,7 @@ function body(t) {
   const add = editable ? `<div class="tadd"><select data-a="add"><option value="">＋ Добавить шаг…</option>${catalog.map(c => `<option value="${c.id}"${c.available ? "" : " disabled"}>${esc(c.label)}${c.available ? "" : " — нет программы"}</option>`).join("")}</select></div>` : "";
   const out = `<div class="tout"><span>Куда:</span><b class="vpath link" data-a="openout" title="${esc(t.out_dir)}">${esc(short(t.out_dir))}</b>${editable ? `<button class="btn ghost" data-a="pickout">Выбрать…</button>` : ""}</div>`;
   const br = brains || {};
-  const opts = ["rules", "claude", "codex", "local", "local_load"].filter(k => br[k]).map(k => `<option value="${k}"${br[k].ready ? "" : " disabled"}>${esc(br[k].label)}${br[k].ready ? "" : " — нет"}</option>`).join("");
+  const opts = ["router", "rules", "claude", "codex", "local", "local_load"].filter(k => br[k]).map(k => `<option value="${k}"${br[k].ready ? "" : " disabled"}>${esc(br[k].label)}${br[k].ready ? "" : " — нет"}</option>`).join("");
   let btns = "";
   if (t.state === "ready" || t.state === "cancelled") btns = `<button class="btn primary" data-a="run">Запустить</button><select class="btn sel" data-a="replan" title="Составить план заново"><option value="">Перепланировать…</option>${opts}</select>`;
   else if (t.state === "error") btns = `<button class="btn primary" data-a="retry">Продолжить</button><button class="btn" data-a="restart">Начать заново</button>`;
