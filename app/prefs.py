@@ -521,7 +521,8 @@ def _install_thread() -> None:
         log("[prefs] VC models installed")
     except Exception as exc:  # noqa: BLE001
         log("[prefs] VC install failed:", exc)
-        _set_job(state="error", error=str(exc), msg="ошибка")
+        from .setup import net_error
+        _set_job(state="error", error=net_error(str(exc)), msg="ошибка")
 
 
 def start_install(mode: str = "vc") -> dict:

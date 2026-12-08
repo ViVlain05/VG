@@ -1550,6 +1550,18 @@ body.mode-cc.cc-panel-open .ccsk { opacity:1; transform:none; pointer-events:aut
 .tcard.ups .tctl { margin:0; gap:4px; align-items:center; }
 .tcard.ups .tctl .ib { width:36px; height:36px; border-radius:11px; }
 .tcard.ups .tbody { padding:2px 13px 9px 0; }
+.tcard.ups .ups-rare .ups-tile, .ups-rare .ups-tile { height:32px; min-width:56px; padding:0 14px; font-size:13px; }
+/* the task is being understood (2026-12-08): no «Задача» tag, plan, files, brain or «Куда» — a slim line + spinner */
+.tcard .tspin { display:none; }
+.tcard.plan { padding:7px 7px 7px 20px !important; border-radius:18px; }
+.tcard.plan .vtop { min-height:44px; height:44px; }
+.tcard.plan .vtag, .tcard.plan .tst, .tcard.plan .vsum, .tcard.plan .tfold, .tcard.plan .topen,
+.tcard.plan .tstate, .tcard.plan .tbody { display:none !important; }
+.tcard.plan .vname { font-size:15px; color:#cfcfcf; }
+.tcard.plan .tctl { margin:0; gap:4px; align-items:center; }
+.tcard.plan .tctl .ib { width:36px; height:36px; border-radius:11px; }
+.tcard.plan .tspin { display:block; width:18px; height:18px; margin-right:9px; border-radius:50%;
+  border:2px solid rgba(255,255,255,.12); border-top-color:#d6d6d6; animation:vspin .7s linear infinite; }
 #ve-wrap { transition:opacity .28s ease, transform .32s cubic-bezier(.2,.8,.2,1), filter .28s ease; }
 #ve-wrap.ups-away { opacity:0; transform:scale(.97); filter:blur(6px); pointer-events:none; }
 .ups-scene { position:fixed; left:0; right:0; bottom:0; top:var(--ups-top, 78px); z-index:40; display:flex; flex-direction:column; gap:18px; padding:22px 28px 22px;

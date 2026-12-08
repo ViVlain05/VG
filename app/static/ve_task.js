@@ -17,6 +17,7 @@ const I = {
   file: SVG('<path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10A.5.5 0 0 1 7 20z"/><path d="M14 3.5V8h4"/>'),
   link: SVG('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'),
 };
+const UPS_WORD = /(?:ап|об|аб|ав|оп)ск[еэ]й?л|апскей|upscal|topaz|топаз|\b4k\b|2160/i;
 const ST = { planning: "Составляю план…", ready: "План готов", running: "Выполняю", waiting_render: "Жду конца рендера", done: "Готово",
   error: "Ошибка", cancelled: "Остановлено" };
 let catalog = [], programs = {}, brains = {};
@@ -280,7 +281,7 @@ function drawScene() {
         <div class="ups-g"><label>FPS</label><div class="ups-tiles">${[["", "Как есть"], ["30", "30"], ["50", "50"], ["60", "60"]].map(([v, l]) => UT("fps", v, l, f.fps)).join("")}</div></div>
         <div class="ups-g"><label>Дорисовка деталей <b class="ups-dv">${f.details ? f.details : "авто"}</b></label><input type="range" class="ups-range" min="0" max="100" step="5" value="${f.details || 0}"></div>
         <label class="ups-skip"><input type="checkbox" data-u="skip"${f.skip ? " checked" : ""}><span>Пропустить этот файл</span></label>
-        <details class="ups-more"><summary>Ещё настройки</summary><div>${sel("model", spec("model"))}${sel("codec", spec("codec"))}${sel("mode", spec("mode"))}</div></details>
+        <details class="ups-more"${f.fps === "120" ? " open" : ""}><summary>Ещё настройки</summary><div><div class="ups-ms ups-rare"><span>FPS</span>${UT("fps", "120", "120", f.fps)}</div>${sel("model", spec("model"))}${sel("codec", spec("codec"))}${sel("mode", spec("mode"))}</div></details>
       </div>
     </div>
     <div class="ups-foot"><button type="button" class="btn" data-u="back"${s.i ? "" : " disabled"}>Назад</button>${n > 1 ? `<button type="button" class="ups-link" data-u="all">Применить ко всем</button>` : ""}<span class="sp"></span><button type="button" class="btn primary" data-u="next">${last ? "Запустить" : "Далее"}</button></div>`;
@@ -299,7 +300,12 @@ async function onScene(e) {
     return;
   }
   const b = el.closest("button"); if (!b) return;
-  if (b.dataset.k) { f[b.dataset.k] = b.dataset.v; b.parentElement.querySelectorAll(".ups-tile").forEach(x => x.classList.toggle("on", x === b)); return; }
+  if (b.dataset.k) {
+    const k = b.dataset.k;
+    f[k] = k === "fps" && b.dataset.v === "120" && f.fps === "120" ? "" : b.dataset.v;     // the rare 120 tile toggles off
+    G("ups-scene").querySelectorAll(`.ups-tile[data-k="${k}"]`).forEach(x => x.classList.toggle("on", x.dataset.v === String(f[k])));
+    return;
+  }
   const u = b.dataset.u;
   if (u === "back" && s.i > 0) { s.i--; drawScene(); }
   else if (u === "all") { Object.keys(s.files).forEach(k => { s.files[k] = { ...f, skip: s.files[k].skip }; }); toast("Эти настройки — на все файлы"); }
@@ -317,7 +323,7 @@ function skeleton(t) {
   el.className = "vcard tcard enter open"; el.dataset.id = t.id;
   el.innerHTML = `<div class="vtop"><div class="vtt"><div class="vtitle"><span class="vtag tk">Задача</span><b class="vname"></b><span class="tst"></span><span class="vtag tb"></span></div></div>
     <div class="vsum"><div class="bar"><i></i></div><span class="vpct"></span></div>
-    <div class="tctl"><button class="ib tfold" data-a="fold" title="Свернуть / развернуть">${I.down}</button><button class="ib topen" data-a="open" title="Открыть папку результатов">${I.folder}</button><button class="ib danger" data-a="dismiss" title="Убрать карточку (файлы останутся)">${I.x}</button></div></div>
+    <div class="tctl"><i class="tspin" title="Разбираю задачу…"></i><button class="ib tfold" data-a="fold" title="Свернуть / развернуть">${I.down}</button><button class="ib topen" data-a="open" title="Открыть папку результатов">${I.folder}</button><button class="ib danger" data-a="dismiss" title="Убрать карточку (файлы останутся)">${I.x}</button></div></div>
     <div class="tstate"></div><div class="tbody"></div>`;
   el.addEventListener("click", (e) => onClick(t.id, e));
   el.addEventListener("change", (e) => onChange(t.id, e));
@@ -330,9 +336,10 @@ function update(c, t) {
   const el = c.el;
   el.className = el.className.replace(/\b(planning|ready|running|waiting_render|done|error|cancelled|waiting)\b/g, "").trim() + " " + t.state +
     (t.state === "waiting_render" ? " waiting" : "");
-  const ups = isUps(t);
+  const ups = isUps(t), plan = t.state === "planning";
   el.classList.toggle("ups", ups);
-  el.querySelector(".vname").textContent = ups ? "Апскейл" : (t.text || "Задача без описания");
+  el.classList.toggle("plan", plan);       // while the task is being understood: one slim line + a spinner
+  el.querySelector(".vname").textContent = ups || (plan && UPS_WORD.test(t.text || "")) ? "Апскейл" : (t.text || "Задача без описания");
   el.querySelector(".vname").title = t.text || "";
   el.querySelector(".tb").textContent = !ups && t.brain ? t.brain.label : "";
   const showPct = ["running", "waiting_render", "done"].includes(t.state);

@@ -363,6 +363,16 @@ def _with_needs(keys: list[str]) -> list[str]:
     return out
 
 
+def net_error(msg: str) -> str:
+    """A download error people can act on. 2026-12-08: uv said «invalid peer certificate: UnknownIssuer» while the
+    provider was intercepting HTTPS (an outage / whitelist mode); an antivirus scanning HTTPS looks the same."""
+    low = msg.lower()
+    if "peer certificate" in low or "certificate_verify_failed" in low or "unknownissuer" in low:
+        return ("Сеть подменяет сертификат сайта (сбой у провайдера или антивирус проверяет HTTPS) — "
+                "попробуй позже или с VPN")
+    return msg
+
+
 def _loop() -> None:
     while True:
         with _lock:
@@ -376,7 +386,7 @@ def _loop() -> None:
             j.update(state="done", pct=100, msg="готово")
             log("[setup] installed", k)
         except Exception as e:  # noqa: BLE001
-            j.update(state="error", msg="не вышло", error=str(e)[:300])
+            j.update(state="error", msg="не вышло", error=net_error(str(e))[:300])
             log("[setup] failed", k, e)
 
 

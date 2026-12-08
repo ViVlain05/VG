@@ -1873,9 +1873,16 @@ def api_mic_start():
         if not (request.get_json(silent=True) or {}).get("web"):
             return jsonify(ok=False, error="Голосовой ввод здесь пока не работает. Можно надиктовать "
                                            "встроенным голосовым вводом Windows (Win + H)")
-        if not _gm_installed():
-            return jsonify(ok=False, error="Для голосового ввода нужен GigaAM — установи его в режиме GM. "
-                                           "Пока можно надиктовать встроенным голосовым вводом Windows (Win + H)")
+        if not _gm_installed():          # 2026-12-08: put GigaAM in right away instead of sending the user to GM
+            from . import setup
+            busy = (setup.JOBS.get("gm") or {}).get("state") in ("queued", "running")
+            err = ((setup.JOBS.get("gm") or {}).get("error") or "") if not busy else ""
+            if not busy:
+                setup.enqueue(["gm"])
+            return jsonify(ok=False, error=("Распознавание речи (GigaAM) ещё ставится — прогресс в кружке сверху"
+                                            if busy else "Ставлю распознавание речи GigaAM (~1,3 ГБ) — прогресс в кружке "
+                                            "сверху. Когда закончится, нажми микрофон ещё раз")
+                           + (f". Прошлая попытка: {err}" if err else ""))
         _mic.clear()
         _warm_gm()
         return jsonify(ok=True, web=True)

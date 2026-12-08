@@ -480,6 +480,7 @@ VG.prefs = {
         <label class="tg${last ? " last" : ""}" title="${last ? "Нужен хотя бы один режим" : VG.esc(meta.title)}"><input type="checkbox" data-k="${k}" ${on ? "checked" : ""} ${last ? "disabled" : ""}><i></i></label>
         <div class="mx"><div class="mn">${VG.esc(meta.name)}</div>
           <div class="ms ${klass}">${VG.esc(line || meta.title)}</div>${bar}
+          ${job.state === "error" && job.error ? `<div class="ms err mserr" title="${VG.esc(job.error)}">${VG.esc(String(job.error).slice(0, 220))}</div>` : ""}
           <div class="mb">${btns}</div></div></div>`;
     }).join("");
     box.querySelectorAll(".tg input[data-k]").forEach(inp => inp.addEventListener("change", ev => this.onToggle(ev)));
