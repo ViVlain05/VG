@@ -838,7 +838,11 @@ def a_download(ctx: Ctx, files: list[Path], p: dict) -> list[Path]:
         m = re.search(r"VGPROG\s+([\d.]+)%", ln)
         return float(m.group(1)) / 100 * 0.98 if m else None
     res = []
+    from . import ve_dl
     for k, u in enumerate(urls):
+        if ve_dl.kind_of(u) != "http":       # Yandex Disk / Google Drive / Dropbox: our own downloader (yt-dlp: «413»)
+            res += _cloud_download(ctx, u, k / len(urls), 1 / len(urls))
+            continue
         u = vd._fix_pinterest(u)
         pf = ctx.outdir / f".paths_{k}.txt"
         cmd = [vd.YTDLP, *vd.BASE_ARGS, "-f", fmt, "-o", str(ctx.outdir / "%(title).120B.%(ext)s"), "--newline",
@@ -863,6 +867,72 @@ def a_download(ctx: Ctx, files: list[Path], p: dict) -> list[Path]:
     if not res:
         raise StepError("файл не появился после загрузки")
     return res
+
+
+class _DlCtl:
+    """ve_dl's controller for a task step: no pause, cancel = the task's cancel, notes go to the step's line."""
+
+    def __init__(self, ctx: Ctx):
+        self.ctx = ctx
+
+    def wait_ok(self) -> None:
+        self.ctx.check()
+
+    def cancelled(self) -> bool:
+        return bool(callable(self.ctx.cancelled) and self.ctx.cancelled())
+
+    def paused(self) -> bool:
+        return False
+
+    def kick_id(self) -> int:
+        return 0
+
+    def drive_ok(self) -> bool:
+        return True
+
+    def note(self, msg) -> None:
+        if msg:
+            self.ctx.p(getattr(self, "frac", 0.0), msg)
+
+
+def _cloud_download(ctx: Ctx, url: str, base: float, span: float) -> list[Path]:
+    """A public cloud link (a file or a whole folder) -> files in ctx.outdir, keeping the folder structure."""
+    import threading as _th
+    from . import ve_dl
+    ctl = _DlCtl(ctx)
+    ctx.p(base, "Смотрю, что по ссылке…")
+    try:
+        files = [f for f in ve_dl.list_remote(url, ctl) if not ve_dl.JUNK.search(Path(f.rel).name)]
+    except ve_dl.FatalError as e:
+        raise StepError(str(e)) from None
+    except ve_dl.Cancelled:
+        raise Cancelled() from None
+    if not files:
+        raise StepError("по ссылке пусто")
+    total = sum(f.size or 0 for f in files)
+    prog = ve_dl.Progress(total)
+    ctx.outdir.mkdir(parents=True, exist_ok=True)
+    stop = _th.Event()
+
+    def tick():
+        while not stop.wait(0.7):
+            if total:
+                ctl.frac = base + span * min(1.0, prog.done / total) * 0.99
+                sp = f" · {prog.speed / 1e6:.1f} МБ/с" if prog.speed else ""
+                ctx.p(ctl.frac, f"Скачиваю {prog.done / 1e9:.2f} из {total / 1e9:.2f} ГБ{sp}")
+    t = _th.Thread(target=tick, daemon=True)
+    t.start()
+    out = []
+    try:
+        for f in files:
+            out.append(ve_dl.download_file(f, ctx.outdir, ctl, prog))
+    except ve_dl.FatalError as e:
+        raise StepError(str(e)) from None
+    except ve_dl.Cancelled:
+        raise Cancelled() from None
+    finally:
+        stop.set()
+    return out
 
 
 def python_numpy() -> str:

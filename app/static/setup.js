@@ -14,6 +14,7 @@ const ICON = {
   cut: `<svg viewBox='0 0 24 24' ${S}><circle cx='7' cy='17' r='2.5'/><circle cx='17' cy='17' r='2.5'/><path d='M8.8 15.2 16 4M15.2 15.2 8 4'/></svg>`,
   text: `<svg viewBox='0 0 24 24' ${S}><path d='M4 7h10M4 11h7'/><rect x='14.5' y='9' width='5' height='8' rx='2.5'/><path d='M12.5 15.5a4.5 4.5 0 0 0 9 0M17 20v-1.5M4 15h5'/></svg>`,
   voice: `<svg viewBox='0 0 24 24' ${S}><path d='M4 6.5h7M7.5 4.5v2M5.5 6.5c.5 2.5 2.5 4.5 5 5.5M10 6.5c-.6 2.6-2.6 4.8-5.5 6'/><path d='M13 20l3.5-8 3.5 8M14.2 17.3h4.6'/></svg>`,
+  tr: `<svg viewBox='0 0 24 24' ${S}><path d='M3.5 6h9M8 4v2M5 6c.6 3 2.6 5.3 5.5 6.5M11 6c-.8 3.1-3 5.6-6 7'/><path d='M12.5 20l4-9 4 9M13.9 17h5.2'/></svg>`,
   wave: `<svg viewBox='0 0 24 24' ${S}><path d='M3 12h2M7 8v8M10 5v14M13 9v6M16 7v10M19 10.5v3M21 12h0'/></svg>`,
   codex: `<svg viewBox='0 0 24 24' ${S}><path d='M8.5 8 4.5 12l4 4M15.5 8l4 4-4 4M13.5 5.5l-3 13'/></svg>`,
   grok: `<svg viewBox='0 0 24 24' ${S}><path d='M5 19 19 5M9.5 5.5h-1a4 4 0 0 0-4 4v5M14.5 18.5h1a4 4 0 0 0 4-4v-5'/></svg>`,

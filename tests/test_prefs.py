@@ -103,7 +103,7 @@ def test_order():
     o = C.get("/api/prefs").get_json()["order"]
     assert o["ai"][0] == "claude" and o["tools"][0] == "vd"
     r = C.post("/api/prefs", json={"order": {"tools": ["gm", "vd", "junk", "gm"]}}).get_json()
-    assert r["order"]["tools"] == ["gm", "vd", "ve", "vc", "vs"] and r["order"]["ai"][0] == "claude"   # cleaned, rest kept
+    assert r["order"]["tools"] == ["gm", "vd", "ve", "tr", "vc", "vs"] and r["order"]["ai"][0] == "claude"   # cleaned, rest kept
     r = C.post("/api/prefs", json={"order": {"ai": ["grok", "lai"]}}).get_json()
     assert r["order"]["ai"][:3] == ["grok", "lai", "claude"] and r["order"]["tools"][0] == "gm"
     assert C.post("/api/prefs", json={"order": "x"}).status_code == 400

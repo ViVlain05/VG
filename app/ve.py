@@ -1859,8 +1859,8 @@ def _warm_gm() -> None:
 
 def _gm_installed() -> bool:
     try:
-        from . import gm
-        return Path(gm.GIGA_PY).exists()
+        from . import setup
+        return setup.gm_complete()
     except Exception:
         return False
 

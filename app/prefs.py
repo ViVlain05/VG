@@ -17,7 +17,7 @@ from .common import BIN, HOME, IS_WIN, ROOT, SUP, SYS_PATH, exe, has_nvidia, log
 
 bp = Blueprint("prefs", __name__)
 
-MODES = ["cc", "img", "vd", "ve", "vc", "gm", "vs"]
+MODES = ["cc", "img", "vd", "ve", "vc", "gm", "vs", "tr"]
 DEFAULT_ON = {m: m != "vc" for m in MODES}          # Voice Cleaner is hidden until the user turns it on
 META = {
     "cc": {"name": "CC / LAI", "title": "Claude Code и локальная модель на Mac", "group": "ai"},
@@ -27,6 +27,7 @@ META = {
     "vc": {"name": "VC", "title": "Voice Cleaner — чистый голос для подкаста", "group": "tools"},
     "gm": {"name": "GM", "title": "Расшифровка GigaAM", "group": "tools"},
     "vs": {"name": "VS", "title": "Перевод голоса", "group": "tools"},
+    "tr": {"name": "TR", "title": "Переводчик RU ↔ EN (текст и фото)", "group": "tools"},
 }
 # AI engines inside CC are separate modes (Dima, 2026-12-06): one picks only LAI, only Claude Code, only Codex…
 # An engine that is off is gone from the CC tabs and from its settings; CC itself shows while any engine is on.
@@ -99,12 +100,12 @@ def load() -> dict:
             modes["cc"] = False
     return {"modes": modes, "engines": eng, "engines_meta": ENGINE_META,
             "na": na, "order": _order_from(s.get("order")),
-            "accent": acc if acc in ACCENTS else DEFAULT_ACCENT}
+            "accent": acc if acc in ACCENTS else DEFAULT_ACCENT, "zoom": zoom_of(s.get("zoom"))}
 
 
 # Priority of the two top groups (Dima, 2026-12-06): the user drags them in Settings → Персонализация; the first one
 # that is on is the default (the AI a new chat starts with, the tool the tools button opens), menus follow this order.
-ORDER_DEF = {"ai": ["claude", "lai", "grok", "codex", "img"], "tools": ["vd", "ve", "vc", "gm", "vs"]}
+ORDER_DEF = {"ai": ["claude", "lai", "grok", "codex", "img"], "tools": ["vd", "ve", "tr", "vc", "gm", "vs"]}
 
 
 def _order_from(raw) -> dict:
@@ -145,6 +146,25 @@ def save_engines(engines: dict) -> dict:
     cur["engines"], cur["modes"] = eng, modes
     write_json(PREFS_F, cur)
     return eng
+
+
+ZOOM_MIN, ZOOM_MAX = 80, 150                       # interface scale, % (Dima, 2026-12-09: step 10)
+
+
+def zoom_of(v) -> int:
+    try:
+        z = int(round(float(v) / 10.0) * 10)
+    except (TypeError, ValueError):
+        return 100
+    return max(ZOOM_MIN, min(ZOOM_MAX, z))
+
+
+def save_zoom(v) -> int:
+    PREFS_F.parent.mkdir(parents=True, exist_ok=True)
+    cur = read_json(PREFS_F, {}) or {}
+    cur["zoom"] = zoom_of(v)
+    write_json(PREFS_F, cur)
+    return cur["zoom"]
 
 
 def save_accent(accent: str) -> str:
@@ -355,11 +375,14 @@ def cc_status() -> dict:
 
 def gm_status() -> dict:
     from . import gm
+    from . import setup
     d = Path(getattr(gm, "GIGA_ROOT", HOME / "GigaAM"))
-    have = d.is_dir() and any(d.iterdir())
+    some = d.is_dir() and any(d.iterdir())
+    have = some and setup.gm_complete()
+    err = ((setup.JOBS.get("gm") or {}).get("error") or "") if not have else ""
     return {
         "key": "gm", "managed": False, "installed": have,
-        "status": "установлено" if have else "не установлено",
+        "status": "установлено" if have else ("установка не закончена" + (": " + err if err else "") if some else "не установлено"),
         "bytes": dir_size(d) if have else 0,
         "note": str(d).replace(str(HOME), "~") if have else "движок GigaAM ставится отдельно",
     }
@@ -604,6 +627,8 @@ def api_get():
 @bp.post("/api/prefs")
 def api_set():
     b = request.get_json(silent=True) or {}
+    if "zoom" in b:
+        save_zoom(b["zoom"])
     if "accent" in b:
         try:
             save_accent(b["accent"])

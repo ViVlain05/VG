@@ -24,6 +24,20 @@ let catalog = [], programs = {}, brains = {};
 let inputs = [];                       // chips under the input bar (not yet submitted)
 const cards = new Map();               // id -> {el, sig}
 const open = new Set();
+const edits = new Set();               // cards showing the step editor (Dima, 2026-12-09: by default only name, status, steps)
+/* the card's name: the words of the task without the links; a bare link -> where it is from */
+function nameOf(t) {
+  const words = String(t.text || "").replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim();
+  if (words) return words.charAt(0).toUpperCase() + words.slice(1);
+  const l = (t.links || [])[0] || (String(t.text || "").match(/https?:\/\/\S+/) || [""])[0];
+  if (/disk\.yandex|yadi\.sk/i.test(l)) return "Яндекс Диск";
+  if (/drive\.google|docs\.google/i.test(l)) return "Google Drive";
+  if (/dropbox/i.test(l)) return "Dropbox";
+  if (/youtu/i.test(l)) return "YouTube";
+  if (/instagram/i.test(l)) return "Instagram";
+  if (/tiktok/i.test(l)) return "TikTok";
+  return l ? l.replace(/^https?:\/\/(www\.)?/, "").split("/")[0] : "Задача";
+}
 
 async function loadCatalog() {
   try { const r = await api("/api/task/catalog"); if (r.ok) { catalog = r.catalog; programs = r.programs; brains = r.brains; } } catch {}
@@ -216,7 +230,9 @@ function body(t) {
   const rs = [...(t.results || [])].sort((a, b) => (/\.(jpe?g|png|txt|srt|json|xml)$/i.test(a) ? 1 : 0) - (/\.(jpe?g|png|txt|srt|json|xml)$/i.test(b) ? 1 : 0));
   t = { ...t, results: rs };
   const res = (t.results || []).length ? `<div class="tres">${t.results.slice(0, 12).map(p => `<button data-a="reveal" data-p="${esc(p)}" title="${esc(p)}">${I.file}<span>${esc(mid(base(p)))}</span></button>`).join("")}${t.results.length > 12 ? `<span class="tinv">ещё ${t.results.length - 12}</span>` : ""}</div>` : "";
-  const err = t.state === "error" && t.error ? `<div class="vnote err">${esc(t.error)}</div>` : "";
+  const stepErr = t.plan.some(s => s.status === "error" && s.error === t.error);   // already on the step line
+  const err = t.state === "error" && t.error && !stepErr ? `<div class="vnote err">${esc(t.error)}</div>` : "";
+  if (editable) btns += `<button class="btn ghost tedit" data-a="edit">${edits.has(t.id) ? "Готово" : "Настроить"}</button>`;
   const log = (t.log || []).length ? `<details class="tlog"><summary>Журнал</summary><pre>${esc(t.log.join("\n"))}</pre></details>` : "";
   return inv + notes + reqHtml(t) + `<div class="tsteps">${steps}</div>` + add + out + err + res + `<div class="vacts">${btns}</div>` + log;
 }
@@ -339,9 +355,10 @@ function update(c, t) {
   const ups = isUps(t), plan = t.state === "planning";
   el.classList.toggle("ups", ups);
   el.classList.toggle("plan", plan);       // while the task is being understood: one slim line + a spinner
-  el.querySelector(".vname").textContent = ups || (plan && UPS_WORD.test(t.text || "")) ? "Апскейл" : (t.text || "Задача без описания");
+  el.querySelector(".vname").textContent = ups || (plan && UPS_WORD.test(t.text || "")) ? "Апскейл" : nameOf(t);
   el.querySelector(".vname").title = t.text || "";
-  el.querySelector(".tb").textContent = !ups && t.brain ? t.brain.label : "";
+  el.querySelector(".tb").textContent = "";
+  el.classList.toggle("edit", edits.has(t.id) && editableState(t));
   const showPct = ["running", "waiting_render", "done"].includes(t.state);
   el.querySelector(".vsum").classList.toggle("hidden", !showPct);
   el.querySelector(".vsum .bar > i").style.width = (t.pct || 0) + "%";
@@ -426,6 +443,10 @@ async function onClick(id, e) {
   }
   if (a === "openout") return post(id, "open");
   if (a === "fold") { c.el.classList.toggle("open"); if (c.el.classList.contains("open")) open.add(id); else open.delete(id); return; }
+  if (a === "edit") {
+    edits.has(id) ? edits.delete(id) : edits.add(id);
+    c.sig = ""; update(c, t); return;
+  }
   if (a === "ups_scene") return openScene(t);
   if (a === "ups_again") { await post(id, "restart"); sceneSeen.delete(id); return; }
   if (a === "reveal") return post(id, "reveal", { path: b.dataset.p });

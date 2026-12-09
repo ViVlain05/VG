@@ -1,15 +1,15 @@
 /* VG shell: two hover-group buttons — AI (CC / LAI / …) and tools (VD / VE / GM / VS) with a spring pill, view transitions,
    per-mode history drawer, settings gear, toast, drop routing. */
 (() => {
-const ORDER = ["cc", "img", "vd", "ve", "vc", "gm", "vs"];           // left → right, used for the slide direction
-const KEYS = { "1": "vd", "2": "ve", "3": "gm", "4": "vs", "5": "cc", "6": "vc" };
+const ORDER = ["cc", "img", "vd", "ve", "tr", "vc", "gm", "vs"];           // left → right, used for the slide direction
+const KEYS = { "1": "vd", "2": "ve", "3": "gm", "4": "vs", "5": "cc", "6": "vc", "7": "tr" };
 const KEEP = { vd: "Ссылки и превью хранятся 3 месяца, даже если файл удалён", gm: "Текст и SRT хранятся 3 месяца", vs: "Хранится неделю · сами файлы не копируются",
   ve: "Только пути к папкам проектов · удалишь папку — пропадёт и отсюда", vc: "Очищенные файлы VC · сами файлы остаются на месте" };
-const NAMES = { vs: "VS", vd: "VD", gm: "GM", ve: "VE", vc: "VC", cc: "CC", img: "IMG" };
+const NAMES = { vs: "VS", vd: "VD", gm: "GM", ve: "VE", vc: "VC", cc: "CC", img: "IMG", tr: "TR" };
 const SUB = { vd: "загрузка", gm: "GM · расшифровка", vs: "VS · перевод" };
 const tabOf = (m) => (m === "cc" || m === "img" ? "ai" : "tools");   // AI = CC · LAI · IMG     // two top-bar buttons: AI (CC/LAI/…) and tools (VD/VE/GM/VS)
 const $ = (id) => document.getElementById(id);
-const DEF_MODES = { cc: true, img: true, vd: true, ve: true, vc: false, gm: true, vs: true };
+const DEF_MODES = { cc: true, img: true, vd: true, ve: true, vc: false, gm: true, vs: true, tr: true };
 const MMETA = {
   cc: { name: "CC / LAI", title: "Claude Code и локальная модель на Mac" },
   img: { name: "IMG", title: "Картинки FLUX на этом Mac" },
@@ -18,6 +18,7 @@ const MMETA = {
   vc: { name: "VC", title: "Voice Cleaner — чистый голос для подкаста" },
   gm: { name: "GM", title: "Расшифровка GigaAM" },
   vs: { name: "VS", title: "Перевод голоса" },
+  tr: { name: "TR", title: "Переводчик RU ↔ EN (текст и фото)" },
 };
 
 // «lite» (2026-12-07): Windows (WebView2 pays a lot for blur) and weaker machines — no animated / backdrop blur
@@ -131,9 +132,9 @@ VG.group = function (name, g) {           // g: {tab, sub, items() -> [{k, b, sm
   });
   window.addEventListener("resize", place);
 };
-const TOOLS = ["vd", "ve", "vc", "gm", "vs"];
+const TOOLS = ["vd", "ve", "tr", "vc", "gm", "vs"];
 const TMETA = { vd: ["VD", "Video Downloader — загрузка видео (⌘1)"], ve: ["VE", "Video Editing — монтаж (⌘2)"],
-  vc: ["VC", "Voice Cleaner — чистый голос для подкаста (⌘6)"],
+  vc: ["VC", "Voice Cleaner — чистый голос для подкаста (⌘6)"], tr: ["TR", "Переводчик RU ↔ EN — текст и фото (⌘7)"],
   gm: ["GM", "GigaAM — расшифровка (⌘3)"], vs: ["VS", "VoiceSwap — перевод голоса (⌘4)"] };
 let toolsCur = "vd";                      // the tools group's mode for this session (the first by priority after a start)
 VG.toolsOrdered = () => TOOLS.filter(k => VG.prefs.on(k)).sort((a, b) => VG.prefs.rank("tools", a) - VG.prefs.rank("tools", b));
@@ -216,7 +217,7 @@ $("clearHist").onclick = async () => {
 async function activity() {
   try {
     const a = await VG.api("/api/activity");
-    $("toolsTab").classList.toggle("busy", !!(a.vd || a.ve || a.vc || a.gm || a.vs));
+    $("toolsTab").classList.toggle("busy", !!(a.vd || a.ve || a.vc || a.gm || a.vs || a.tr));
     $("aiTab").classList.toggle("busy", !!(a.cc || a.img));
     document.querySelectorAll("#aisub .sm[data-k='img']").forEach(b => b.classList.toggle("busy", !!a.img));
     busyNow = a;
@@ -303,6 +304,7 @@ document.addEventListener("drop", e => {
     const files = [...(dt?.files || [])];
     const urls = dt ? dropUrls(dt.getData("text/uri-list"), dt.getData("text/html"), dt.getData("text/plain")) : [];
     if (!files.length && !urls.length) return;
+    VG.lastWebDrop = { files, urls, t: Date.now() };      // TR: a Safari picture whose native path isn't written yet
     setTimeout(async () => {
       if (window.pywebview && (VG.nativeDropAt || 0) >= t0) return;   // Finder files: the native drop brought real paths
       const paths = await VG.imagesToPaths(files, urls);
@@ -322,6 +324,9 @@ document.addEventListener("drop", e => {
 document.addEventListener("keydown", (e) => {
   if (e.metaKey && KEYS[e.key]) { e.preventDefault(); if (VG.prefs.on(KEYS[e.key])) VG.switchMode(KEYS[e.key]); return; }
   if (e.metaKey && e.key === ",") { e.preventDefault(); VG.openSettings(); return; }
+  if (e.metaKey && !e.altKey && ["=", "+", "-", "_", "0"].includes(e.key)) {          // interface scale
+    e.preventDefault(); if (e.key === "0") { VG.prefs.zoom = 110; VG.prefs.stepZoom(-1); } else VG.prefs.stepZoom(e.key === "-" || e.key === "_" ? -1 : 1); return;
+  }
   if (e.key === "Escape") {
     if (!$("prefs-ask").classList.contains("hidden")) { $("prefs-ask").classList.add("hidden"); return; }
     if (!$("settings").classList.contains("hidden")) { $("settings").classList.add("hidden"); return; }
@@ -383,6 +388,8 @@ VG.prefs = {
     const cur = ACCENTS.find(x => x[0] === this.accent);
     $("set-accentName").textContent = "CC · LAI · IMG — " + (cur ? cur[1].toLowerCase() : "");
     box.querySelectorAll("button").forEach(b => b.onclick = () => this.setAccent(b.dataset.acc));
+    $("set-zoom")?.querySelectorAll("button").forEach(b => b.onclick = () => this.stepZoom(+b.dataset.z));
+    if ($("set-zoomVal")) $("set-zoomVal").textContent = this.zoom + "%";
   },
   async setAccent(a) {
     const prev = this.accent;
@@ -392,12 +399,26 @@ VG.prefs = {
       if (r && r.ok === false) { this.applyAccent(prev); VG.toast(r.error || "Не сохранилось"); }
     } catch { this.applyAccent(prev); VG.toast("Не сохранилось"); }
   },
+  zoom: Math.round(parseFloat(document.documentElement.style.zoom || "1") * 100) || 100,
+  applyZoom(z) {
+    this.zoom = Math.max(80, Math.min(150, Math.round((+z || 100) / 10) * 10));
+    document.documentElement.style.zoom = this.zoom === 100 ? "" : String(this.zoom / 100);
+    const v = $("set-zoomVal"); if (v) v.textContent = this.zoom + "%";
+    window.dispatchEvent(new Event("resize"));               // pills / fixed scenes re-measure
+  },
+  stepZoom(d) {
+    const z = Math.max(80, Math.min(150, this.zoom + 10 * d));
+    if (z === this.zoom) return;
+    this.applyZoom(z);
+    clearTimeout(this._zt); this._zt = setTimeout(() => VG.api("/api/prefs", { zoom: this.zoom }).catch(() => {}), 400);
+  },
   first() { return ORDER.find(k => this.on(k)) || "cc"; },
   async load() {
     try {
       const r = await VG.api("/api/prefs");
       this.take(r);
       if (r && r.accent) this.applyAccent(r.accent);
+      if (r && r.zoom) this.applyZoom(r.zoom);
     } catch {}
     return this;
   },
@@ -516,7 +537,7 @@ VG.prefs = {
     if (r && r.na) this.na = r.na;
   },
   na: [],                                  // modes this system can't run (Windows: IMG, LAI, VE, VC, VS)
-  order: { ai: ["claude", "lai", "grok", "codex", "img"], tools: ["vd", "ve", "vc", "gm", "vs"] },
+  order: { ai: ["claude", "lai", "grok", "codex", "img"], tools: ["vd", "ve", "tr", "vc", "gm", "vs"] },
   rank(g, k) { const i = (this.order[g] || []).indexOf(k === "local" ? "lai" : k); return i < 0 ? 99 : i; },
   async onBtn(ev) {
     const k = ev.currentTarget.dataset.k, act = ev.currentTarget.dataset.act;
@@ -1108,9 +1129,9 @@ $("set-tabs").addEventListener("click", e => { const b = e.target.closest("butto
 
 /* ---------- Персонализация: the two top groups drawn like the top bar; drag a pill to change the priority ---------- */
 VG.order = {
-  NAME: { claude: "CC", lai: "LAI", grok: "GROK", codex: "Codex", img: "IMG", vd: "VD", ve: "VE", vc: "VC", gm: "GM", vs: "VS" },
+  NAME: { claude: "CC", lai: "LAI", grok: "GROK", codex: "Codex", img: "IMG", vd: "VD", ve: "VE", vc: "VC", gm: "GM", vs: "VS", tr: "TR" },
   TIP: { claude: "Claude Code", lai: "локальный ИИ", grok: "Grok", codex: "Codex (GPT)", img: "картинки", vd: "загрузка видео",
-         ve: "монтаж", vc: "чистый звук", gm: "речь в текст", vs: "перевод голоса" },
+         ve: "монтаж", vc: "чистый звук", gm: "речь в текст", vs: "перевод голоса", tr: "переводчик" },
   on(g, k) {
     const P = VG.prefs, E = P.engines || {};
     if (g === "tools") return P.on(k);

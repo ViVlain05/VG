@@ -978,9 +978,10 @@ function renderLimits() {
     ln.style.setProperty("--p", p + "%");
     const tip = k === "storage" ? `${gbs(w.used)} из ${gbs(w.quota)}`
       : w.share ? `${String(w.spent).replace(".", ",")}% из твоих ${w.share}%${when(w.resets)}`
-      : `${Math.round(w.pct)}%${when(w.resets)}`;
+      : `${Math.round(w.pct)}%${w.mine ? " — твои ходы" : ""}${when(w.resets)}`;
+    const planTip = w.mine && w.plan != null ? ` · вся подписка ${Math.round(w.plan)}% (с устройствами и Claude вне VG)` : "";
     ln.querySelector(".tip").textContent = tip;   // the label already names it
-    ln.title = `${name}: ${tip}`;
+    ln.title = `${name}: ${tip}${planTip}`;
   });
   box.classList.toggle("hidden", !any);
 }

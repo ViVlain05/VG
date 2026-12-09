@@ -124,7 +124,7 @@ COMPONENTS: dict[str, dict] = {
     "gm": {"title": "GigaAM", "sub": "распознавание русской речи", "kind": "gm", "bytes": 1.3e9},
     "vs": {"title": "VoiceSwap", "sub": "перевод и клонирование голоса", "kind": "soon", "bytes": 11.5e9},
     # VE's «распознаватель» (2026-12-08): a small local model reads the VE prompt and hands out the work
-    "ve_router": {"title": "Нейронка VE", "sub": "Qwen 4B · понимает задачи монтажа", "kind": "router", "bytes": 3.0e9,
+    "ve_router": {"title": "Локальная нейронка", "sub": "Qwen 4B · задачи монтажа и перевод «Подробно»", "kind": "router", "bytes": 3.0e9,
                   "needs": "lai_runtime", "repo": "mlx-community/Qwen3.5-4B-MLX-4bit", "dir": "Qwen3.5-4B-MLX-4bit"},
 }
 ROUTER_GGUF = ("https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-UD-Q4_K_XL.gguf",
@@ -173,7 +173,7 @@ if IS_WIN:            # Windows downloads (x64): the same tools as .exe, from th
     COMPONENTS["ve_runtime"] = {"title": "Движок синхронизации", "sub": "Python + numpy", "kind": "venv", "bytes": 60e6,
                                 "venv": ".venv-ve", "pkgs": ("numpy",)}
     COMPONENTS["ve_router"].update(bytes=ROUTER_GGUF[3])
-WIN_MODES = ("img", "lai", "vd", "ve", "gm", "vc", "codex", "grok", "cc") + (("vs",) if IS_WIN and has_nvidia() else ())
+WIN_MODES = ("img", "lai", "vd", "ve", "gm", "tr", "vc", "codex", "grok", "cc") + (("vs",) if IS_WIN and has_nvidia() else ())
 
 
 def lai_component(key: str) -> dict:
@@ -186,6 +186,19 @@ def comp(key: str) -> dict:
     if key.startswith("lai:"):
         return lai_component(key[4:])
     return COMPONENTS[key]
+
+
+def gm_complete() -> bool:
+    """GigaAM really usable: its venv, our transcribe.py AND torch inside the venv. 2026-12-09: an install broken off
+    after the venv (a certificate error at «пакеты») still counted as installed — the mic recorded, then failed."""
+    from . import gm
+    root = gm.GIGA_ROOT
+    if not (Path(gm.GIGA_PY).exists() and (root / "transcribe.py").exists()):
+        return False
+    if (root / ".vg-ok").exists():
+        return True
+    venv = root / ".venv"
+    return any(venv.glob("Lib/site-packages/torch/__init__.py")) or any(venv.glob("lib/python*/site-packages/torch/__init__.py"))
 
 
 def installed(key: str) -> bool:
@@ -218,7 +231,7 @@ def installed(key: str) -> bool:
         return bool(grok.binary())
     if k == "gm":
         from . import gm
-        return Path(gm.GIGA_PY).exists() and (gm.GIGA_ROOT / "transcribe.py").exists()
+        return gm_complete()
     if k == "router":
         from . import ve_route
         return ve_route.model_path() is not None
@@ -249,6 +262,10 @@ MODES = [
     {"key": "vs", "pref": "vs", "icon": "voice", "name": "Перевод голоса", "tag": "VS",
      "text": "Переводит речь в видео на другой язык, сохраняя голос человека.",
      "parts": ["tools", "vs"]},
+    {"key": "tr", "pref": "tr", "icon": "tr", "name": "Переводчик", "tag": "TR",
+     "text": "Переводит текст и фото RU ↔ EN: перевод ложится прямо поверх картинки. Быстро — за пару секунд, "
+             "подробно — локальной нейронкой Qwen 4B, без подписок.",
+     "parts": ["ve_router"]},
     {"key": "vc", "pref": "vc", "icon": "wave", "name": "Чистый звук", "tag": "VC",
      "text": "Убирает шум, эхо и гул из записи голоса — как в студии.",
      "parts": ["vc"]},
@@ -368,8 +385,10 @@ def net_error(msg: str) -> str:
     provider was intercepting HTTPS (an outage / whitelist mode); an antivirus scanning HTTPS looks the same."""
     low = msg.lower()
     if "peer certificate" in low or "certificate_verify_failed" in low or "unknownissuer" in low:
-        return ("Сеть подменяет сертификат сайта (сбой у провайдера или антивирус проверяет HTTPS) — "
-                "попробуй позже или с VPN")
+        import re as _re
+        hosts = sorted(set(_re.findall(r"https?://([^/\s'\"`]+)", msg)))
+        return ("Сеть подменяет сертификат сайта" + (f" ({', '.join(hosts[:2])})" if hosts else "")
+                + " — сбой у провайдера или антивирус проверяет HTTPS. Попробуй позже или с VPN")
     return msg
 
 
@@ -562,9 +581,13 @@ def _install_gm(j: dict) -> None:
     win_msvc(uv, gm.GIGA_PY, j)
     j.update(pct=70, msg="качаю модель")
     r = subprocess.run([gm.GIGA_PY, "-c", "import transcribe; transcribe.ensure_weights()"], cwd=str(root),
-                       capture_output=True, text=True, env=dict(os.environ, PATH=SYS_PATH), timeout=3600)
+                       capture_output=True, text=True, env=dict(os.environ, PATH=SYS_PATH, **tls_env()), timeout=3600)
     if r.returncode != 0:
-        raise RuntimeError("не скачалась модель GigaAM — проверь интернет и нажми ещё раз")
+        tail = (r.stderr or r.stdout or "").strip().splitlines()[-1:] or [""]
+        log("[setup] gigaam weights:", tail[0][:300])
+        raise RuntimeError(net_error(tail[0]) if "certif" in tail[0].lower()
+                           else "не скачалась модель GigaAM — проверь интернет и нажми ещё раз")
+    (root / ".vg-ok").write_text("1\n", encoding="utf-8")
 
 
 def win_msvc(uv: str, py, j: dict | None = None) -> None:
@@ -586,8 +609,41 @@ def win_msvc(uv: str, py, j: dict | None = None) -> None:
                     shutil.copy2(d, target / d.name)
 
 
+_ca = {"path": None}
+
+
+def tls_env() -> dict:
+    """Windows (2026-12-09, the brother's PC: «invalid peer certificate: UnknownIssuer» for GigaAM): an antivirus
+    that checks HTTPS signs sites with its own root, which Windows trusts but uv (its own webpki roots) and
+    requests (certifi) don't. Give the tools the Windows store: uv --native-tls, and a PEM of certifi + Windows roots."""
+    if not IS_WIN:
+        return {}
+    env = {"UV_NATIVE_TLS": "1"}
+    try:
+        if not _ca["path"]:
+            import ssl
+            pems = []
+            try:
+                import certifi
+                pems.append(Path(certifi.where()).read_text(encoding="ascii", errors="ignore"))
+            except Exception:  # noqa: BLE001
+                pass
+            for store in ("ROOT", "CA"):
+                for der, enc, _trust in ssl.enum_certificates(store):
+                    if enc == "x509_asn":
+                        pems.append(ssl.DER_cert_to_PEM_cert(der))
+            p = SUP / "ca-bundle.pem"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("\n".join(pems), encoding="ascii", errors="ignore")
+            _ca["path"] = str(p)
+        env.update(SSL_CERT_FILE=_ca["path"], REQUESTS_CA_BUNDLE=_ca["path"], CURL_CA_BUNDLE=_ca["path"])
+    except Exception as e:  # noqa: BLE001
+        log("[setup] ca bundle:", e)
+    return env
+
+
 def _run(cmd: list[str], j: dict) -> None:
-    env = dict(os.environ, PATH=SYS_PATH, UV_PYTHON_PREFERENCE="managed")
+    env = dict(os.environ, PATH=SYS_PATH, UV_PYTHON_PREFERENCE="managed", **tls_env())
     r = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=3600)
     if r.returncode != 0:
         raise RuntimeError((r.stderr or r.stdout).strip().splitlines()[-1] if (r.stderr or r.stdout).strip() else "ошибка")
@@ -602,7 +658,7 @@ def _hf(key: str, repo: str, dest: Path, total: float, j: dict, exclude=(), incl
         cmd += ["--exclude", e]
     if include:
         cmd += ["--include", *include]
-    env = dict(os.environ, PATH=SYS_PATH, HF_HUB_DISABLE_XET="1", HF_HUB_DOWNLOAD_TIMEOUT="60")
+    env = dict(os.environ, PATH=SYS_PATH, HF_HUB_DISABLE_XET="1", HF_HUB_DOWNLOAD_TIMEOUT="60", **tls_env())
     for attempt in range(20):
         p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
         while p.poll() is None:
@@ -860,6 +916,7 @@ def api_modes():
             engines[m["eng"]] = True
     if not any(modes.values()):
         return jsonify(ok=False, error="Выбери хотя бы один режим"), 400
+    modes["tr"] = "tr" in chosen or engines.get("claude", False)   # fast lane needs nothing; detailed = Claude Code
     prefs.save(modes)
     prefs.save_engines(engines)
     p = prefs.load()

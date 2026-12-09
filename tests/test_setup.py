@@ -50,7 +50,7 @@ def test_cc_soon():
 def test_modes_and_parts():
     assert C.post("/api/setup/modes", json={"modes": []}).status_code == 400
     r = C.post("/api/setup/modes", json={"modes": ["img", "lai", "vd", "codex"]}).get_json()
-    assert r["prefs"] == {"cc": True, "img": True, "vd": True, "ve": False, "vc": False, "gm": False, "vs": False}
+    assert r["prefs"] == {"cc": True, "img": True, "vd": True, "ve": False, "vc": False, "gm": False, "vs": False, "tr": False}
     r = C.post("/api/setup/parts", json={"modes": ["img", "lai", "vd", "gm"], "lai": "gpt-oss-20b"}).get_json()
     keys = [p["key"] for p in r["parts"]]
     assert keys == ["img_runtime", "flux", "florence", "tools", "gm", "lai_runtime", "lai:gpt-oss-20b"] or \
@@ -118,7 +118,7 @@ def test_auto_parts():
     assert setup.auto_parts() == []                       # never in tests (FAKE / tests path)
     setup.enqueue(setup.auto_missing())
     jobs = C.get("/api/setup/jobs").get_json()["jobs"]
-    assert any(j["key"] == "ve_router" and j["title"] == "Нейронка VE" for j in jobs) or setup.installed("ve_router"), jobs
+    assert any(j["key"] == "ve_router" and j["title"] == "Локальная нейронка" for j in jobs) or setup.installed("ve_router"), jobs
     wait(lambda: setup.installed("ve_router"), msg="router install")
     assert setup.auto_missing() == []
     print("auto parts ok")

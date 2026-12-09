@@ -265,7 +265,7 @@ def public(s: dict) -> dict:
              else dict(p, short=_short(p["path"]), exists=Path(p["path"]).is_dir()) for p in s["projects"]]
     if gst:
         projs = [p for p in projs if proj_engine(p) != "claude" or p.get("hub")]
-    chats = sorted(s["chats"], key=lambda c: c.get("updated") or 0, reverse=True)
+    chats = sorted((c for c in s["chats"] if not c.get("hidden")), key=lambda c: c.get("updated") or 0, reverse=True)
     ops = read_json(OPS, [])
     st = dict(s["settings"], cwd_short=_short(s["settings"].get("cwd") or ""))
     ep = _engines_public()
@@ -310,16 +310,46 @@ _ost: dict = {"t": 0.0, "v": {}}
 OWNER_CAP = 90.0      # % of the weekly plan the owner may spend through VG (Dima, 2026-12-06); devices get 10% each
 
 
+def report_spend(cost, started) -> None:
+    """The owner's own Claude Code turn -> the hub's ledger (2026-12-09: each actor is charged only its own tokens).
+    A paired device doesn't report: the hub counts its turns itself."""
+    try:
+        cost = float(cost or 0)
+    except (TypeError, ValueError):
+        return
+    if cost <= 0:
+        return
+    from . import hub
+    if hub.connected() or not hub.owner_base():
+        return
+    body = {"cost": cost, "t0": float(started or 0), "t1": time.time()}
+
+    def go():
+        try:
+            hub._admin("/hub/admin/spend", "POST", body, timeout=20)
+            _ost["t"] = 0.0                               # refresh the bars
+        except Exception as e:  # noqa: BLE001
+            log("[cc] spend report:", e)
+    threading.Thread(target=go, daemon=True, name="hub-spend").start()
+
+
 def owner_limits() -> dict:
-    """Owner's bars: the week shows his own spend (plan total minus the devices') against his 90%."""
+    """Owner's bars = only his own turns (their tokens, priced by the hub), each against his share. The plan total
+    (everyone + anything outside VG) rides along as `plan` for the tooltip. Without the new hub: the old subtraction."""
     lim = dict(limits_now(), **owner_storage())
     w, dev = lim.get("seven_day"), lim.pop("devices_spent", None)
     f, dev5 = lim.get("five_hour"), lim.pop("devices_spent5", None)
-    if dev5 and isinstance(f, dict) and f.get("resets"):      # the 5-hour bar: the owner's own part of the window
+    own = lim.pop("own", None) or {}
+    if isinstance(f, dict) and own.get("five") is not None:
+        lim["five_hour"] = dict(f, pct=own["five"], plan=f.get("pct"), mine=True)
+    elif dev5 and isinstance(f, dict) and f.get("resets"):      # the 5-hour bar: the owner's own part of the window
         lim["five_hour"] = dict(f, pct=round(max(0.0, f["pct"] - dev5), 1))
-    if dev is not None and isinstance(w, dict) and isinstance(w.get("pct"), (int, float)):   # only with a server
-        own = round(max(0.0, w["pct"] - (dev or 0)), 1)
-        lim["seven_day"] = dict(w, pct=round(100.0 * own / OWNER_CAP, 1), share=OWNER_CAP, spent=own)
+    if isinstance(w, dict) and own.get("week") is not None:
+        lim["seven_day"] = dict(w, pct=round(100.0 * own["week"] / OWNER_CAP, 1), share=OWNER_CAP, spent=own["week"],
+                                plan=w.get("pct"), mine=True)
+    elif dev is not None and isinstance(w, dict) and isinstance(w.get("pct"), (int, float)):   # only with a server
+        mine = round(max(0.0, w["pct"] - (dev or 0)), 1)
+        lim["seven_day"] = dict(w, pct=round(100.0 * mine / OWNER_CAP, 1), share=OWNER_CAP, spent=mine)
     return lim
 
 
@@ -347,7 +377,10 @@ def owner_storage() -> dict:
                     v["storage"] = {"pct": round(100.0 * d["used"] / tot, 1) if tot else 0, "used": d["used"], "quota": tot}
                 remember_limits(d.get("limits") or {})   # limits_now() serves them from now on, even offline
                 try:                                      # what the paired devices took this week (not the owner's)
-                    dl = hub.devices().get("devices") or []
+                    dd = hub.devices()
+                    dl = dd.get("devices") or []
+                    if (dd.get("owner") or {}).get("five") is not None or (dd.get("owner") or {}).get("week") is not None:
+                        v["own"] = {"five": dd["owner"].get("five"), "week": dd["owner"].get("week")}
                     v["devices_spent"] = sum(float((x.get("budget") or {}).get("spent") or 0) for x in dl)
                     v["devices_spent5"] = sum(float((x.get("five") or {}).get("spent") or 0) for x in dl)
                 except Exception as e:  # noqa: BLE001
@@ -709,6 +742,8 @@ def apply_event(chat: dict, run: dict, ev: dict) -> str | None:
         if ev.get("session_id"):
             chat["session_id"] = ev["session_id"]
         run["cost"] = ev.get("total_cost_usd")
+        if (chat.get("engine") or "claude") == "claude":
+            report_spend(run["cost"], run.get("started"))
         mu = next(iter((ev.get("modelUsage") or {}).values()), None) or {}
         if mu.get("contextWindow"):
             run["ctx"] = dict(run.get("ctx") or {"used": 0, "pct": 0}, window=int(mu["contextWindow"]))
@@ -1431,6 +1466,55 @@ def api_send():
     if AUTO_RUN:
         start_turn(c["id"])
     return jsonify(ok=True, chat=c, messages=msgs_out(c, msgs), **public(s))
+
+
+def hidden_turn(text: str, files: list[str] | None = None, model: str = "sonnet", effort: str = "low",
+                kind: str = "tr") -> str:
+    """One Claude Code turn for a tool (the translator, 2026-12-09) through the same routes as CC — the VM, the PC or
+    the owner's server for a paired device — with its VPN gates and per-actor limits. The chat is hidden from the CC
+    lists and removed a day later. Returns the chat id; poll hidden_result()."""
+    if not claude_ok():
+        raise RuntimeError("Claude Code не подключён: шестерёнка → Сервер, или настрой Windows / комп")
+    s = load()
+    now = time.time()
+    s["chats"] = [c for c in s["chats"] if not (c.get("hidden") and now - (c.get("created") or 0) > 86400)]
+    gst = guest()
+    if not gst and setup_owner_over():
+        raise RuntimeError(setup_owner_over())
+    c = {"id": _id("c"), "title": "Перевод", "project": None, "cwd": HUB_PREFIX if gst else str(HOME), "engine": "claude",
+         "device": "hub" if gst else _pick_device("auto"), "model": model if model in MODELS else s["settings"]["model"],
+         "effort": effort if effort in EFFORTS else None, "ultra": False, "hidden": kind,
+         "created": now, "updated": now, "session_id": None, "status": "waiting_backend", "status_text": "", "run": None}
+    msg = {"id": _id("m"), "role": "user", "text": text, "files": list(files or []), "ts": now}
+    c["pending"] = msg["id"]
+    s["chats"].append(c)
+    save_messages(c["id"], [msg])
+    save(s)
+    start_turn(c["id"])
+    return c["id"]
+
+
+def setup_owner_over() -> str | None:
+    from . import setup
+    return owner_over() if setup.owner() else None
+
+
+def hidden_result(cid: str) -> dict:
+    """{state: running|done|error|waiting, text, error, why} of a hidden_turn chat."""
+    c = _chat(load(), cid)
+    if not c:
+        return {"state": "error", "error": "запрос потерялся — попробуй ещё раз"}
+    st = c.get("status")
+    if st == "error":
+        return {"state": "error", "error": c.get("status_text") or "ошибка"}
+    if st == "waiting_backend" and c.get("wait"):
+        return {"state": "waiting", "why": c.get("status_text") or "жду"}
+    if st in ("running", "waiting_backend") or c.get("pending"):
+        return {"state": "running", "why": (c.get("run") or {}).get("action") or ""}
+    ans = [m for m in messages(cid) if m.get("role") == "assistant" and (m.get("text") or "").strip()]
+    if not ans and time.time() - (c.get("updated") or 0) < 5:      # the status lands a moment before the message
+        return {"state": "running", "why": ""}
+    return {"state": "done", "text": ans[-1]["text"].strip() if ans else ""}
 
 
 @bp.post("/api/chat/<cid>/<action>")

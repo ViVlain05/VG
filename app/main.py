@@ -77,11 +77,31 @@ class Api:
         except Exception:
             return ""
 
+    def _paste_any_win(self):
+        """Ctrl+V on Windows (2026-12-09: a copied picture was lost — only text came back): Explorer files -> paths,
+        a bitmap (screenshot, «Копировать изображение») -> a PNG via drops, else the text."""
+        try:
+            from PIL import ImageGrab
+            got = ImageGrab.grabclipboard()
+            if isinstance(got, list):
+                paths = [str(p) for p in got if Path(str(p)).is_file()]
+                if paths:
+                    return {"files": paths}
+            elif got is not None:
+                import io
+                buf = io.BytesIO()
+                got.save(buf, "PNG")
+                from app import drops
+                return {"files": [str(drops.save_bytes(buf.getvalue(), "clipboard"))]}
+        except Exception as exc:  # noqa: BLE001
+            print("paste_any win error", exc, flush=True)
+        return {"text": self.paste()}
+
     def paste_any(self):
         """Cmd+V in a chat input: {"files": [paths]} for copied Finder files or a copied image (saved as PNG via
         app/drops.py), else {"text": ...}. Rich text copies (with HTML / RTF) stay text."""
         if IS_WIN:
-            return {"text": self.paste()}
+            return self._paste_any_win()
         try:
             from AppKit import NSURL, NSBitmapImageRep, NSPasteboard
             pb = NSPasteboard.generalPasteboard()
@@ -104,13 +124,13 @@ class Api:
                     rep = NSBitmapImageRep.imageRepWithData_(data)
                     data = rep.representationUsingType_properties_(4, {}) if rep else None   # 4 = PNG
                 if data is not None:
-                    from . import drops
+                    from app import drops
                     p = drops.save_bytes(bytes(data), "clipboard")
                     return {"files": [str(p)]}
             if not img and only_img and html:              # only the tag came (some browsers): fetch the picture by its address
                 m = re.search(r"<img\b[^>]*\bsrc=[\"']([^\"']+)", html, re.I)
                 if m and m.group(1).startswith(("http://", "https://")):
-                    from . import drops
+                    from app import drops
                     try:
                         return {"files": [str(drops.fetch(m.group(1)))]}
                     except Exception as exc:  # noqa: BLE001

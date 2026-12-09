@@ -6,7 +6,7 @@ from html import escape
 
 from flask import Flask, Response, jsonify, request, send_from_directory
 
-from . import cc, devices, drops, gm, hub, img, jobs, migrate, perms, prefs, setup, update, vc, vd, ve, vs
+from . import cc, devices, drops, gm, hub, img, jobs, migrate, perms, prefs, setup, tr, update, vc, vd, ve, vs
 from .common import STATIC, STORES, delete_thumbs, prune_all, start_pruner
 
 
@@ -27,6 +27,7 @@ def create_app() -> Flask:
     app.register_blueprint(cc.bp, url_prefix="/cc")
     app.register_blueprint(img.bp, url_prefix="/img")
     app.register_blueprint(vc.bp, url_prefix="/vc")
+    app.register_blueprint(tr.bp, url_prefix="/tr")
     app.register_blueprint(drops.bp, url_prefix="/api/drop")
     app.register_blueprint(prefs.bp)
     app.register_blueprint(jobs.bp)
@@ -68,7 +69,7 @@ def create_app() -> Flask:
 
     @app.get("/api/activity")
     def activity():
-        return jsonify(vd=vd.busy(), vs=vs.busy(), gm=gm.busy(), ve=ve.busy(), cc=cc.busy(), img=img.busy(), vc=vc.busy())
+        return jsonify(vd=vd.busy(), vs=vs.busy(), gm=gm.busy(), ve=ve.busy(), cc=cc.busy(), img=img.busy(), vc=vc.busy(), tr=tr.busy())
 
     @app.post("/api/local/unload")
     def local_unload():
@@ -93,6 +94,8 @@ def create_app() -> Flask:
             return jsonify(items=ve.history_items())
         if mode == "vc":
             return jsonify(items=vc.history_items())
+        if mode == "tr":
+            return jsonify(items=tr.history())
         return jsonify(items=[]), 404
 
     @app.post("/api/history/<mode>/clear")
@@ -103,6 +106,8 @@ def create_app() -> Flask:
             ve.HIST.clear()
         elif mode == "vc":
             vc.history_clear()
+        elif mode == "tr":
+            tr.clear()
         elif mode in STORES:
             gone = STORES[mode].clear()
             if mode == "vd":
@@ -117,6 +122,8 @@ def create_app() -> Flask:
             ve.HIST.remove(entry_id)
         elif mode == "vc":
             vc.history_remove(entry_id)
+        elif mode == "tr":
+            tr.remove(entry_id)
         elif mode in STORES:
             gone = STORES[mode].remove(entry_id)
             if mode == "vd" and gone:
@@ -141,6 +148,9 @@ def boot_html(page: str) -> str:
     acc = prefs.load().get("accent")
     if acc and acc != "orange":
         attrs += f' data-accent="{escape(acc)}"'
+    z = prefs.load().get("zoom") or 100
+    if z != 100:                                        # the interface scale from the first frame
+        attrs += f' style="zoom:{z / 100:g}"'
     page = page.replace('<html lang="ru">', f'<html lang="ru"{attrs}>', 1)
     st = cc.load()["settings"]
     if st.get("engine") != "local":                     # Claude Code: the saved model's name from the first frame

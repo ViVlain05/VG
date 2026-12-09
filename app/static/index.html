@@ -194,6 +194,57 @@
       </div>
     </section>
 
+    <!-- ================= TR ================= -->
+    <section class="view" id="view-tr">
+      <div class="tr-wrap" id="tr-wrap">
+        <div class="logo">Translate<span>.</span></div>
+        <div class="tr-start" id="tr-start">
+          <form class="field ibar" id="tr-form" autocomplete="off">
+            <textarea id="tr-q" rows="1" spellcheck="false" placeholder="Текст или картинка — вставь, перетащи"></textarea>
+            <button class="send enter" id="tr-send" type="submit" title="Перевести (Enter)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 5.5v6a2.5 2.5 0 0 1-2.5 2.5H6"/><path d="M10 10l-4 4 4 4"/></svg>
+            </button>
+            <button class="att" id="tr-plus" type="button" title="Картинка с диска"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+          </form>
+          <div class="tr-qimg hidden" id="tr-qimg"><img id="tr-qimgEl" alt=""><span>Картинка · Enter — перевести</span><button class="tr-x" id="tr-qimgX" type="button" title="Убрать">×</button></div>
+        </div>
+        <div class="tr-under">
+          <button class="tr-new" id="tr-new" type="button" title="Новый перевод (Esc)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>Новый</button>
+          <i class="tr-sp"></i>
+          <div class="tr-dir tr-ql" id="tr-ql">
+            <button data-q="fast" class="on" title="Машинный перевод за пару секунд, картинка — поверх текста">Быстро</button>
+            <button data-q="full" title="Локальная нейронка (Qwen 4B): по смыслу, живым языком — без интернета">Подробно</button>
+          </div>
+          <div class="tr-dir" id="tr-dir">
+            <button data-d="auto" class="on" title="Сам поймёт язык">Авто</button>
+            <button data-d="ru-en">RU → EN</button>
+            <button data-d="en-ru">EN → RU</button>
+          </div>
+        </div>
+        <div class="tr-panes" id="tr-panes">
+          <div class="tr-pane tr-src" id="tr-srcPane">
+            <textarea id="tr-text" spellcheck="false" placeholder=""></textarea>
+            <div class="tr-img hidden" id="tr-img"><div class="tr-box" id="tr-imgBox"><img id="tr-imgEl" alt=""><button class="tr-x" id="tr-imgX" type="button" title="Убрать картинку">×</button></div></div>
+            <div class="tr-bar">
+              <span class="tr-n" id="tr-n"></span>
+              <button class="tr-ic" id="tr-pick" type="button" title="Картинка с диска"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg></button>
+              <button class="btn primary tr-go" id="tr-go" type="button" title="Перевести (Enter)">Перевести</button>
+            </div>
+          </div>
+          <div class="tr-pane tr-out" id="tr-outPane">
+            <div class="tr-ov hidden" id="tr-ov"><div class="tr-box" id="tr-ovBox"><canvas id="tr-cv"></canvas><div class="tr-tl" id="tr-tl"></div></div></div>
+            <div class="tr-res" id="tr-res"></div>
+            <div class="tr-bar">
+              <span class="tr-n" id="tr-state"></span>
+              <button class="tr-tg hidden" id="tr-orig" type="button" title="Показать оригинал">Оригинал</button>
+              <button class="tr-tg hidden" id="tr-more" type="button" title="Показать текст перевода">Текст<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg></button>
+              <button class="tr-ic hidden" id="tr-save" type="button" title="Сохранить картинку с переводом"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></button>
+              <button class="tr-ic" id="tr-copy" type="button" title="Скопировать"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
     <!-- ================= VC ================= -->
     <section class="view" id="view-vc">
       <div class="vc-wrap">
@@ -465,6 +516,10 @@
             <small id="set-accentName">CC · LAI · IMG</small></div>
           <div class="accents" id="set-accents"></div>
         </div>
+        <div class="srow">
+          <div class="stx"><b>Масштаб интерфейса</b><small>Крупнее текст и кнопки · ⌘+ и ⌘−</small></div>
+          <div class="zoomer" id="set-zoom"><button data-z="-1" title="Мельче (⌘−)">−</button><b id="set-zoomVal">100%</b><button data-z="1" title="Крупнее (⌘+)">+</button></div>
+        </div>
         </div>
         </section>
         <section class="sblock" data-tab="chats">
@@ -584,6 +639,7 @@
 <script src="/static/ve_task.js"></script>
 <script src="/static/ve.js"></script>
 <script src="/static/vc.js"></script>
+<script src="/static/tr.js"></script>
 <script src="/static/cc.js"></script>
 <script src="/static/img.js"></script>
 <script src="/static/img_edit.js"></script>

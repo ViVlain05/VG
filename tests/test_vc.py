@@ -278,7 +278,7 @@ def test_wiring():
     srv = (ROOT / "app" / "server.py").read_text()
     assert "vc=vc.busy()" in srv and "vc.shutdown()" in srv and 'url_prefix="/vc"' in srv
     js = (ROOT / "app" / "static" / "app.js").read_text()
-    assert '"vc"' in js and 'TOOLS = ["vd", "ve", "vc", "gm", "vs"]' in js
+    assert '"vc"' in js and 'TOOLS = ["vd", "ve", "tr", "vc", "gm", "vs"]' in js
     assert "vc.release_for_heavy" in (ROOT / "app" / "local_llm.py").read_text()
     assert "vc.release_for_heavy" in (ROOT / "app" / "img.py").read_text()
     html = (ROOT / "app" / "static" / "index.html").read_text()
