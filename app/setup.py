@@ -581,7 +581,7 @@ def _install_gm(j: dict) -> None:
     win_msvc(uv, gm.GIGA_PY, j)
     j.update(pct=70, msg="качаю модель")
     r = subprocess.run([gm.GIGA_PY, "-c", "import transcribe; transcribe.ensure_weights()"], cwd=str(root),
-                       capture_output=True, text=True, env=dict(os.environ, PATH=SYS_PATH, **tls_env()), timeout=3600)
+                       capture_output=True, text=True, env=base_env(), timeout=3600)
     if r.returncode != 0:
         tail = (r.stderr or r.stdout or "").strip().splitlines()[-1:] or [""]
         log("[setup] gigaam weights:", tail[0][:300])
@@ -642,10 +642,32 @@ def tls_env() -> dict:
     return env
 
 
+_env_noted: set = set()
+
+
+def base_env(**extra) -> dict:
+    """os.environ for the installers without oversized variables. Another Mac (2026-12-10): uv failed with «Argument
+    list too long (os error 7)» — argv is a few words, so the environment it hands on was over macOS's 1 MB ARG_MAX."""
+    env, drop = {}, []
+    for k, v in os.environ.items():
+        if len(k) + len(v) > 8192 and k.upper() not in ("PATH", "SYSTEMROOT"):
+            drop.append(f"{k} ({len(v)})")
+        else:
+            env[k] = v
+    if drop and tuple(drop) not in _env_noted:
+        _env_noted.add(tuple(drop))
+        log("[setup] dropped big env vars:", ", ".join(drop), "· env total", sum(len(k) + len(v) for k, v in os.environ.items()))
+    env.update(PATH=SYS_PATH, **tls_env())
+    env.update(extra)
+    return env
+
+
 def _run(cmd: list[str], j: dict) -> None:
-    env = dict(os.environ, PATH=SYS_PATH, UV_PYTHON_PREFERENCE="managed", **tls_env())
+    # only uv's own Python: on a Mac without Xcode tools /usr/bin/python3 is a stub uv would try to run (2026-12-10)
+    env = base_env(UV_PYTHON_PREFERENCE="managed" if IS_WIN else "only-managed")
     r = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=3600)
     if r.returncode != 0:
+        log("[setup] failed cmd:", " ".join(map(str, cmd))[:300], "·", (r.stderr or r.stdout or "")[-1500:])
         raise RuntimeError((r.stderr or r.stdout).strip().splitlines()[-1] if (r.stderr or r.stdout).strip() else "ошибка")
 
 
@@ -658,7 +680,9 @@ def _hf(key: str, repo: str, dest: Path, total: float, j: dict, exclude=(), incl
         cmd += ["--exclude", e]
     if include:
         cmd += ["--include", *include]
-    env = dict(os.environ, PATH=SYS_PATH, HF_HUB_DISABLE_XET="1", HF_HUB_DOWNLOAD_TIMEOUT="60", **tls_env())
+    if not hf.exists():
+        raise RuntimeError("сначала нужен «Движок локального ИИ» — он ещё не поставился")
+    env = base_env(HF_HUB_DISABLE_XET="1", HF_HUB_DOWNLOAD_TIMEOUT="60")
     for attempt in range(20):
         p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
         while p.poll() is None:

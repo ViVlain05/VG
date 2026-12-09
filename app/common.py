@@ -34,6 +34,11 @@ if IS_WIN and not getattr(subprocess.Popen, "_vg_safe_text", False):
             os.environ["SSL_CERT_FILE"] = certifi.where()
         except Exception:  # noqa: BLE001
             pass
+# Another Mac (2026-12-10): uv failed with «Argument list too long (os error 7)» — the environment VG hands to every
+# program it starts went over macOS's 1 MB limit. Huge variables are never something a tool needs: drop them once here.
+BIG_ENV = [f"{k} ({len(v)})" for k, v in list(os.environ.items()) if len(k) + len(v) > 8192 and k.upper() != "PATH"]
+for _k in [x.rsplit(" (", 1)[0] for x in BIG_ENV]:
+    os.environ.pop(_k, None)
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = Path(__file__).resolve().parent / "static"
 if IS_WIN:                                   # Windows build (2026-12-06): %APPDATA%\VG, log next to the data
@@ -111,6 +116,10 @@ def write_json(path: Path, data) -> None:
 
 def log(*args) -> None:
     print(time.strftime("[%Y-%m-%d %H:%M:%S]"), *args, flush=True)
+
+
+if BIG_ENV:
+    log("[env] dropped oversized variables:", ", ".join(BIG_ENV))
 
 
 class Store:
