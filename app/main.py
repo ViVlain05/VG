@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -378,6 +379,8 @@ def main() -> None:
     webview.start(bind, WINDOW)
     shutdown_all()
     server.shutdown()
+    if update.restarting():           # the new VG starts only once this process is gone: don't wait for stray threads
+        os._exit(0)
 
 
 if __name__ == "__main__":

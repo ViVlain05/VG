@@ -300,14 +300,39 @@ def restart() -> None:
     if sys.platform == "win32":
         _spawn_win(*relaunch_cmd())
     else:
-        subprocess.Popen(["/bin/sh", "-c", f"while kill -0 {os.getpid()} 2>/dev/null; do sleep 0.3; done; sleep 0.5; open -b {BUNDLE_ID}"],
+        # reopen THIS VG.app (by path; the bundle id may resolve to another copy), fallback to the bundle id
+        app = mac_bundle()
+        target = f"open -n {_sh(app)} || open -b {BUNDLE_ID}" if app else f"open -b {BUNDLE_ID}"
+        subprocess.Popen(["/bin/sh", "-c", f"while kill -0 {os.getpid()} 2>/dev/null; do sleep 0.3; done; sleep 0.5; {target}"],
                          start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # the relauncher waits for this process to end: never let a stuck thread keep it alive (Dima, 2026-12-10:
+    # «нажал Обновить — закрылось и не открылось»)
+    t = threading.Timer(12, lambda: os._exit(0))
+    t.daemon = True
+    t.start()
     try:
         import webview
         for w in list(webview.windows):
             w.destroy()
     except Exception:  # noqa: BLE001
         os._exit(0)
+
+
+def restarting() -> bool:
+    return ST.get("state") == "restarting"
+
+
+def mac_bundle() -> str:
+    """/path/VG.app this process runs from ("" when run from source)."""
+    for p in (Path(sys.executable).resolve(), Path(__file__).resolve()):
+        for parent in p.parents:
+            if parent.suffix == ".app":
+                return str(parent)
+    return ""
+
+
+def _sh(s: str) -> str:
+    return "'" + s.replace("'", "'\\''") + "'"
 
 
 def _install(data_fn) -> None:
