@@ -53,7 +53,7 @@ const short = (p) => String(p || "").replace(/^\/Users\/[^/]+/, "~").replace(/^[
 
 /* ---------- input ---------- */
 let ibarUpd = () => {};
-function autosize() { const t = $("text"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 118) + "px"; ibarUpd(); }
+function autosize() { const t = $("text"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 118) + "px"; t.classList.toggle("scroll", t.scrollHeight > 120); ibarUpd(); }
 let msgT = 0;
 function setMsg(text, kind) {
   clearTimeout(msgT);

@@ -305,6 +305,7 @@ class Ctx:
     allow_ask: bool = False                       # the user confirmed the «ask» shell steps in the plan
     reports: list = field(default_factory=list)   # transcripts so far (earlier steps + .srt/.txt the user gave)
     engine: str | None = None                     # the task's LLM for chapters / summary (ve_text.engines() id)
+    items: list = field(default_factory=list)     # per-file rows for the card: {"n": name, "pct": 0..100}
 
     def p(self, frac: float, msg: str = "") -> None:
         if callable(self.progress):
@@ -833,22 +834,33 @@ def a_download(ctx: Ctx, files: list[Path], p: dict) -> list[Path]:
     if audio:
         fmt = "ba[ext=m4a]/ba/b"
     ctx.outdir.mkdir(parents=True, exist_ok=True)
-
-    def parse(ln: str):
-        m = re.search(r"VGPROG\s+([\d.]+)%", ln)
-        return float(m.group(1)) / 100 * 0.98 if m else None
+    first = float(p.get("first_min") or 0) * 60        # «только первые 20 минут»: 0 = the whole file
     res = []
     from . import ve_dl
     for k, u in enumerate(urls):
         if ve_dl.kind_of(u) != "http":       # Yandex Disk / Google Drive / Dropbox: our own downloader (yt-dlp: «413»)
-            res += _cloud_download(ctx, u, k / len(urls), 1 / len(urls))
+            res += _cloud_download(ctx, u, k / len(urls), 1 / len(urls), first)
             continue
+        item = {"n": u.replace("https://", "").replace("http://", "").replace("www.", "")[:60], "pct": 0.0}
+        ctx.items.append(item)
+
+        def parse(ln: str, item=item):
+            m = re.search(r"Destination:\s*(.+)$", ln)
+            if m:
+                item["n"] = Path(m.group(1).strip()).name
+            m = re.search(r"VGPROG\s+([\d.]+)%", ln)
+            if not m:
+                return None
+            item["pct"] = min(99.0, float(m.group(1)))
+            return float(m.group(1)) / 100 * 0.98
         u = vd._fix_pinterest(u)
         pf = ctx.outdir / f".paths_{k}.txt"
         cmd = [vd.YTDLP, *vd.BASE_ARGS, "-f", fmt, "-o", str(ctx.outdir / "%(title).120B.%(ext)s"), "--newline",
                "--progress-template", "download:VGPROG %(progress._percent_str)s", "--print-to-file", "after_move:filepath", str(pf),
                "--no-mtime", "--windows-filenames", "--trim-filenames", "180"]
         cmd += [] if audio else ["--merge-output-format", "mp4", "--remux-video", "mp4"]
+        if first:
+            cmd += ["--download-sections", f"*0-{first:.0f}"]
         err = None
         for auth in [[]] + vd.cookie_sources():
             try:
@@ -864,6 +876,9 @@ def a_download(ctx: Ctx, files: list[Path], p: dict) -> list[Path]:
         got = [ln for ln in pf.read_text(encoding="utf-8").splitlines() if ln.strip()] if pf.exists() else []
         pf.unlink(missing_ok=True)
         res += [Path(x) for x in got if Path(x).exists()]
+        if got:
+            item["n"] = Path(got[0]).name
+        item["pct"] = 100.0
     if not res:
         raise StepError("файл не появился после загрузки")
     return res
@@ -895,8 +910,9 @@ class _DlCtl:
             self.ctx.p(getattr(self, "frac", 0.0), msg)
 
 
-def _cloud_download(ctx: Ctx, url: str, base: float, span: float) -> list[Path]:
-    """A public cloud link (a file or a whole folder) -> files in ctx.outdir, keeping the folder structure."""
+def _cloud_download(ctx: Ctx, url: str, base: float, span: float, first: float = 0.0) -> list[Path]:
+    """A public cloud link (a file or a whole folder) -> files in ctx.outdir, keeping the folder structure.
+    first > 0: video / audio files only up to that second — ffmpeg reads just the start over HTTP (Range), not the whole file."""
     import threading as _th
     from . import ve_dl
     ctl = _DlCtl(ctx)
@@ -909,23 +925,65 @@ def _cloud_download(ctx: Ctx, url: str, base: float, span: float) -> list[Path]:
         raise Cancelled() from None
     if not files:
         raise StepError("по ссылке пусто")
+    files.sort(key=lambda f: natural_key(f.rel))
+    rows = [{"n": Path(f.rel).name, "pct": 0.0} for f in files]
+    ctx.items.extend(rows)
+    ctx.outdir.mkdir(parents=True, exist_ok=True)
+    out = []
+    if first:
+        n = len(files)
+        for k, (f, row) in enumerate(zip(files, rows)):
+            if kind_of(Path(f.rel)) not in ("video", "audio"):
+                out.append(ve_dl.download_file(f, ctx.outdir, ctl, ve_dl.Progress(f.size or 0)))
+                row["pct"] = 100.0
+                continue
+            dest = ctx.outdir / f.rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            b0 = base + span * k / n
+
+            def sub(frac, msg, row=row, b0=b0):
+                row["pct"] = round(min(99.0, frac * 100), 1)
+                ctx.p(b0 + span / n * frac, f"Первые {first / 60:g} мин: {Path(f.rel).name}")
+            part = dest.with_name(dest.stem + ".part" + dest.suffix)
+            net = ["-reconnect", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "8", "-rw_timeout", "30000000"]
+            for attempt in range(4):              # a fresh link each try: Yandex drops a seek to the file's end now and then
+                try:
+                    href = ve_dl.direct_url(f)
+                except ve_dl.FatalError as e:
+                    raise StepError(str(e)) from None
+                try:
+                    run_proc(ctx.sub(progress=sub), [ffmpeg(), "-y", *net, "-i", href, "-t", f"{first:.0f}", "-map", "0:v?", "-map", "0:a?",
+                                                    "-dn", "-c", "copy", *_faststart(dest), str(part)], first, Path(f.rel).name)
+                    break
+                except StepError:
+                    if attempt == 3:
+                        raise
+                    ctx.check()
+                    time.sleep(3 * (attempt + 1))
+            os.replace(part, dest)
+            row["pct"] = 100.0
+            out.append(dest)
+        return out
     total = sum(f.size or 0 for f in files)
     prog = ve_dl.Progress(total)
-    ctx.outdir.mkdir(parents=True, exist_ok=True)
     stop = _th.Event()
 
     def tick():
         while not stop.wait(0.7):
+            for f, row in zip(files, rows):
+                got = prog.files.get(f.rel, 0)
+                if f.size and row["pct"] < 100:
+                    row["pct"] = round(min(99.9, got / f.size * 100), 1)
             if total:
                 ctl.frac = base + span * min(1.0, prog.done / total) * 0.99
                 sp = f" · {prog.speed / 1e6:.1f} МБ/с" if prog.speed else ""
-                ctx.p(ctl.frac, f"Скачиваю {prog.done / 1e9:.2f} из {total / 1e9:.2f} ГБ{sp}")
+                ctx.p(ctl.frac, f"{prog.done / 1e9:.2f} из {total / 1e9:.2f} ГБ{sp}")
     t = _th.Thread(target=tick, daemon=True)
     t.start()
-    out = []
     try:
-        for f in files:
+        for f, row in zip(files, rows):
             out.append(ve_dl.download_file(f, ctx.outdir, ctl, prog))
+            row["pct"] = 100.0
     except ve_dl.FatalError as e:
         raise StepError(str(e)) from None
     except ve_dl.Cancelled:
@@ -1445,9 +1503,11 @@ def P(key, label, typ="text", **kw):
 CATALOG: dict[str, dict] = {
     "download": {"label": "Скачать по ссылке", "fn": a_download, "heavy": False, "media": True,
                  "params": [P("urls", "Ссылки", "list"), P("quality", "Качество", "select", options=["best", "2160", "1440", "1080", "720", "480"], default="best"),
-                            P("audio_only", "Только звук", "bool", default=False)],
+                            P("audio_only", "Только звук", "bool", default=False),
+                            P("first_min", "Только первые N минут (0 — целиком)", "float", default=0)],
                  "desc": "yt-dlp: скачать видео по ссылке (YouTube, Instagram, Pinterest, VK…). urls, quality; "
-                         "audio_only=true — только звук (для расшифровки/выжимки, когда само видео не нужно)"},
+                         "audio_only=true — только звук (для расшифровки/выжимки, когда само видео не нужно); "
+                         "first_min=N — только первые N минут каждого файла"},
     "cut": {"label": "Вырезать по таймкодам", "fn": a_cut, "heavy": True, "media": True,
             "params": [P("ranges", "Отрезки", "ranges"), P("accurate", "Точно по кадрам (перекодировать)", "bool", default=True),
                        P("join", "Склеить отрезки в один файл", "bool", default=False)],

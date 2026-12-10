@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -208,9 +209,37 @@ def _slug(text: str) -> str:
     return (t[:38].rsplit(" ", 1)[0] if len(t) > 38 else t) or "задача"
 
 
+PROJECT_RE = re.compile(r"(?:\b(?:в|во)\s+(?:папк[уеи]|проект)|\bпроект(?:\s+называется)?|\bпапк[ауи]\s+называется)\s+"
+                        r"[«\"“']?([^«»\"“”',.;:!?\n]{2,40}?)[»\"”']?\s*(?=$|[,.;:!?\n]|\s+(?:(?:и|а|потом|затем|скачай|скачать|только)\b|https?://))",
+                        re.I)
+
+
+def project_name(text: str) -> str:
+    """«скачай в папку для себя» -> «Для себя»: the card's title and the folder the task writes into."""
+    m = PROJECT_RE.search(PL.URL_RE.sub(" ", text or ""))
+    if not m:
+        return ""
+    n = re.sub(r"\s+", " ", m.group(1)).strip(" -")
+    return n[:1].upper() + n[1:] if n else ""
+
+
+FIRST_RE = re.compile(r"перв\w*\s+(?:(полчаса|час)|(\d+(?:[.,]\d+)?)\s*(минут\w*|мин\b|час\w*|ч\b))", re.I)
+
+
+def first_minutes(text: str) -> float:
+    """«только первые 20 минут» -> 20; «первый час» -> 60; «первые полчаса» -> 30; 0 = whole files."""
+    m = FIRST_RE.search(text or "")
+    if not m:
+        return 0.0
+    if m.group(1):
+        return 30.0 if m.group(1).lower() == "полчаса" else 60.0
+    v = float(m.group(2).replace(",", "."))
+    return v * 60 if m.group(3).lower().startswith("ч") else v
+
+
 def default_out(inputs: list[str], text: str) -> str:
     stamp = datetime.now().strftime("%d.%m %H-%M")
-    name = f"{A.OUT_PREFIX}{_slug(text)} {stamp}"
+    name = project_name(text) or f"{A.OUT_PREFIX}{_slug(text)} {stamp}"
     if inputs:
         p = Path(os.path.expanduser(inputs[0]))
         base = p.parent             # a folder of sources too: the results go into a folder NEXT to it, not inside
@@ -282,7 +311,7 @@ def new_task(text: str, inputs: list[str]) -> Task:
     d = {"id": "t" + uuid.uuid4().hex[:9], "created": time.time(), "text": text, "inputs": inputs, "state": "planning",
          "plan": [], "brain": None, "notes": [], "question": "", "unknown": [], "pct": 0.0, "msg": "Составляю план…",
          "out_dir": default_out(inputs, text), "results": [], "manual": [], "allow_render": False, "allow_ask": False,
-         "engine": None, "auto_run": False}
+         "engine": None, "auto_run": False, "project": project_name(text)}
     t = Task(d)
     with _lock:
         TASKS[t.id] = t
@@ -354,15 +383,37 @@ def make_plan(t: Task, brain: str = "auto") -> None:
     if links and not any(s["action"] == "download" for s in plan):
         plan.insert(0, {"action": "download", "params": {**A.defaults("download"), "urls": links}})
     plan = fix_text_plan(plan, inputs)
+    fm = first_minutes(text)
+    for s in plan:
+        if s["action"] == "download" and fm and not (s.get("params") or {}).get("first_min"):
+            s["params"] = {**s.get("params", {}), "first_min": fm}
     if not files and not links and not text_inputs(inputs) and not any(s["action"] == "download" for s in plan):
         notes.append("Нет входных файлов: добавь файлы или папку (+ или перетащи), или ссылку")
     t.d.update(plan=[normalize_step(s) for s in plan], brain={"id": chosen, "label": av.get(chosen, {}).get("label", "Правила VG")},
                notes=notes, question=question, unknown=r["unknown"] if chosen == "rules" else [],
-               inventory=inventory(inputs), links=links, state="ready", msg="")
+               inventory=inventory(inputs), links=links, state="ready", msg="", project=project_name(text))
     t.save()
+    auto_start(t)
+
+
+def auto_start(t: Task) -> None:
+    """Dima, 2026-12-10: «кинул исходник, сказал скачай — пусть скачивает», no «Запустить». The plan starts by itself
+    unless it needs an answer (a question, a forbidden / «спрошу» step, nothing to work on) or is the upscale scene."""
+    d = t.d
+    if not AUTO_START or not d["plan"] or d.get("question") or (len(d["plan"]) == 1 and d["plan"][0]["action"] == "topaz_video"):
+        return
+    if any(s.get("verdict") and s["verdict"]["kind"] in ("deny", "ask") for s in d["plan"]):
+        return
+    if not (A.expand_inputs(d["inputs"]) or any(s["action"] == "download" for s in d["plan"]) or text_inputs(d["inputs"])):
+        return
+    if any(not c["met"] for c in needs_of(t)[0]):
+        _arm(t)
+        return
+    start_run(t)
 
 
 PIPELINE = None             # tests: callable(text) -> job id
+AUTO_START = True           # tests: False — they press «run» themselves
 
 
 def _to_pipeline(t: Task, why: str) -> None:
@@ -454,6 +505,8 @@ def run_task(t: Task) -> None:
     n = len(d["plan"])
     t0 = time.time()
     try:
+        if not out.exists():
+            d["out_created"] = True             # ours: «удалить с исходниками» may remove the whole folder
         out.mkdir(parents=True, exist_ok=True)
         engine = None
         if any(A.CATALOG[s["action"]].get("needs") == "llm" and s["status"] != "done" for s in d["plan"]):
@@ -476,7 +529,8 @@ def run_task(t: Task) -> None:
             d["msg"] = st["label"]
             t.logl(f"▶ {i + 1}. {st['label']}")
             t.save()
-            sdir = out / A.safe_name(f"{i + 1:02d} {st['label']}")
+            # downloaded sources go straight into the project folder («Для себя/…»), other steps into numbered subfolders
+            sdir = out if st["action"] == "download" and i == 0 else out / A.safe_name(f"{i + 1:02d} {st['label']}")
 
             def prog(f, m, st=st, i=i):
                 st["pct"] = round(f * 100, 1)
@@ -490,7 +544,8 @@ def run_task(t: Task) -> None:
             gctx = guard.Ctx(mode="folder", root=out, perm="ask", render_busy=None if d.get("allow_render") else render_busy)
             ctx = A.Ctx(outdir=sdir, progress=prog, cancelled=t.cancel_ev.is_set, log=t.logl, sources=sources, procs=t.ctx_procs,
                         guard_ctx=gctx, allow_ask=bool(d.get("allow_ask")), reports=list(transcripts), engine=engine)
-            outs = A.CATALOG[st["action"]]["fn"](ctx, list(cur), st["params"])
+            st["items"] = ctx.items                 # live per-file rows (the same list the step fills)
+            outs =A.CATALOG[st["action"]]["fn"](ctx, list(cur), st["params"])
             for o in outs:
                 if str(Path(o).resolve()) in srcset:
                     raise A.StepError("шаг попытался вернуть исходник как результат")
@@ -559,6 +614,39 @@ def _write_report(t: Task, out: Path) -> None:
         (out / "VG задача.txt").write_text("\n".join(lines), encoding="utf-8")
     except OSError:
         pass
+
+
+def remove_outputs(t: Task) -> int:
+    """«Удалить вместе с исходниками»: the folder the task created (whole), or — when it wrote into a folder that already
+    existed — only the files it made there. Never the user's inputs."""
+    d = t.d
+    out = Path(d.get("out_dir") or "")
+    keep = {str(Path(os.path.expanduser(x)).resolve()) for x in d.get("inputs") or []}
+    if not str(out) or str(out) in ("/", str(HOME)) or len(out.parts) < 3:
+        return 0
+    if any(k == str(out.resolve()) or k.startswith(str(out.resolve()) + os.sep) for k in keep):
+        return 0
+    if d.get("out_created") and out.is_dir():
+        shutil.rmtree(out, ignore_errors=True)
+        return 1
+    n = 0
+    for s in d.get("plan", []):
+        for p in (s.get("outputs") or []) + [str(out / it["n"]) for it in s.get("items") or [] if it.get("n")]:
+            q = Path(p)
+            for x in (q, q.with_name(q.name + ".part"), q.with_name(q.stem + ".part" + q.suffix)):
+                if str(x.resolve()) in keep or not str(x.resolve()).startswith(str(out.resolve())):
+                    continue
+                try:
+                    if x.is_dir():
+                        shutil.rmtree(x, ignore_errors=True)
+                    elif x.exists():
+                        x.unlink()
+                    else:
+                        continue
+                    n += 1
+                except OSError:
+                    pass
+    return n
 
 
 def start_run(t: Task) -> None:
@@ -817,7 +905,7 @@ def register(bp) -> None:
             if running:
                 return jsonify(ok=False, error="Задача уже выполняется")
             for s in t.d["plan"]:
-                s.update(status="todo", pct=0.0, outputs=[], media=[], reports=[], error=None, msg="", preview="")
+                s.update(status="todo", pct=0.0, outputs=[], media=[], reports=[], error=None, msg="", preview="", items=[])
             t.d.update(state="ready", results=[], pct=0.0, out_dir=default_out(t.d["inputs"], t.d["text"]))
             t.save()
         elif action == "allow_render":
@@ -830,6 +918,16 @@ def register(bp) -> None:
                 cancel(t)
             t.d["dismissed"] = True
             t.save()
+        elif action == "delete":                    # the card's ×: stop, and with files=true also remove what it made
+            if running:
+                cancel(t)
+                if t.thread:
+                    t.thread.join(10)
+            t.d["dismissed"] = True
+            t.save()
+            if b.get("files"):
+                removed = remove_outputs(t)
+                log("[ve-task] deleted with files:", t.id, removed)
         elif action == "open":
             p = Path(t.d.get("out_dir") or "")
             target = p if p.exists() else next((x for x in [Path(i) for i in t.d["inputs"]] if x.exists()), None)

@@ -158,7 +158,7 @@ function showOverlay(o) {
   if (ov) paint(); else $("tr-tl").innerHTML = "";
 }
 function grow() {
-  const t = $("tr-q"); t.style.height = "44px"; t.style.height = Math.min(190, t.scrollHeight) + "px";
+  const t = $("tr-q"); t.style.height = "44px"; t.style.height = Math.min(190, t.scrollHeight) + "px"; t.classList.toggle("scroll", t.scrollHeight > 192);
   $("tr-form").classList.toggle("has-text", !!(t.value.trim() || img));
 }
 function count() { const n = $("tr-text").value.trim().length; $("tr-n").textContent = n ? `${n} симв.` : ""; }

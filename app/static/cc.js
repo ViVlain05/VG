@@ -1046,7 +1046,7 @@ function newChat(project) {
 }
 
 /* ---------- input ---------- */
-function autosize() { const t = $("text"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 180) + "px"; ibarUpd(); }
+function autosize() { const t = $("text"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 180) + "px"; t.classList.toggle("scroll", t.scrollHeight > 182); ibarUpd(); }
 function renderChips() {
   $("chips").innerHTML = files.map((f, i) => `<span class="cc-chip${/\.(png|jpe?g|webp|gif)$/i.test(f) ? " pic" : ""}" title="${esc(f)}">${/\.(png|jpe?g|webp|gif)$/i.test(f) ? `<img alt="" src="/cc/api/media?path=${encodeURIComponent(f)}">` : I.file}<span>${esc(base(f))}</span><button data-i="${i}" title="Убрать">${I.del}</button></span>`).join("");
   $("form").classList.toggle("has-files", files.length > 0);

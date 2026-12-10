@@ -284,6 +284,18 @@ def _ya_href(sess, f: RemoteFile) -> str:
     return r.json()["href"]
 
 
+def direct_url(f: RemoteFile) -> str:
+    """A URL ffmpeg can read the file from (Yandex: a fresh download href)."""
+    if f.source == "yandex":
+        for i in range(4):
+            try:
+                return _ya_href(_session(), f)
+            except IOError:
+                time.sleep(3 * (i + 1))
+        raise FatalError(f"Яндекс Диск не отдаёт {f.rel}")
+    return f.url
+
+
 class Progress:
     """Thread-safe per-file byte counters with a smoothed speed for ETA."""
 

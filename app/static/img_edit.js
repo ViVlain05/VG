@@ -505,7 +505,7 @@ async function popAttach() {
 }
 
 /* ---------- dock ---------- */
-function autosize() { const t = R.text; t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 120) + "px"; }
+function autosize() { const t = R.text; t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 120) + "px"; t.classList.toggle("scroll", t.scrollHeight > 122); }
 function renderDock() {
   const n = st.regions.length;
   R.sum.innerHTML = n ? st.regions.map((r, i) => `<span class="ie-chip" data-i="${i}"><b style="background:${COLORS[i % COLORS.length]}">${i + 1}</b>${esc(r.text)}</span>`).join("") : "";

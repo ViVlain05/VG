@@ -404,7 +404,7 @@ function newSession() {
   setTimeout(() => $("text").focus(), 60);
 }
 let ibarUpd = () => {};
-function autosize() { const t = $("text"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 180) + "px"; ibarUpd(); }
+function autosize() { const t = $("text"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 180) + "px"; t.classList.toggle("scroll", t.scrollHeight > 182); ibarUpd(); }
 
 /* ---------- settings row: IMG API for the Windows VM (token, address, regenerate) ---------- */
 let vmShown = false, vmTok = "", vmT = 0;

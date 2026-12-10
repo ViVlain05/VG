@@ -28,7 +28,7 @@ const edits = new Set();               // cards showing the step editor (Dima, 2
 /* the card's name: the words of the task without the links; a bare link -> where it is from */
 function nameOf(t) {
   const words = String(t.text || "").replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim();
-  if (words) return words.charAt(0).toUpperCase() + words.slice(1);
+  if (words && !/^(скачай|скачать|загрузи|сохрани|download)[.!]?$/i.test(words)) return words.charAt(0).toUpperCase() + words.slice(1);
   const l = (t.links || [])[0] || (String(t.text || "").match(/https?:\/\/\S+/) || [""])[0];
   if (/disk\.yandex|yadi\.sk/i.test(l)) return "Яндекс Диск";
   if (/drive\.google|docs\.google/i.test(l)) return "Google Drive";
@@ -392,12 +392,165 @@ function update(c, t) {
   }
   c.t = t;
 }
+/* ---------- the slim card (Dima, 2026-12-10: «как раньше» — the podcast card's look): title + thin overall bar;
+   open: one thin line per source / step, the folder, the words of the task. No plan editor, no buttons, no log. ---------- */
+const isSlim = (t) => !isUps(t) && !(t.state === "planning" && UPS_WORD.test(t.text || ""));
+const PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.8v12.4a.8.8 0 0 0 1.2.7l9.9-6.2a.8.8 0 0 0 0-1.4L9.2 5.1A.8.8 0 0 0 8 5.8z"/></svg>';
+function slimSkeleton(t) {
+  const el = document.createElement("div");
+  if (Date.now() / 1000 - (t.created || 0) < 120) open.add(t.id);        // a task just given: open, the lines visible
+  el.className = "vcard tslim enter" + (open.has(t.id) ? " open" : ""); el.dataset.id = t.id;
+  el.innerHTML = `
+    <div class="vtop">
+      <div class="vtt"><div class="vtitle"><b class="vname"></b></div></div>
+      <div class="vsum"><div class="bar"><i></i></div><span class="vpct">0%</span></div>
+      <div class="vctl">
+        <button class="ib vfolder" data-a="open" title="Открыть папку">${I.folder}</button>
+        <button class="ib danger tx" data-a="del" title="Удалить задачу">${I.x}</button>
+        <button class="ib varrow" data-a="fold" title="Подробнее">${I.down}</button>
+        <button class="ib tstop" data-a="stop" title="Остановить">${I.stop}</button>
+      </div>
+    </div>
+    <div class="vfold vmore"><div class="vfold-in">
+      <div class="vpath link" data-a="openout"></div>
+      <div class="tdesc"></div>
+      <div class="vstages"></div>
+      <div class="vnote"></div>
+      <div class="treqs"></div>
+      <div class="vacts"></div>
+    </div></div>`;
+  el.addEventListener("click", (e) => onClick(t.id, e));
+  el.addEventListener("change", (e) => onChange(t.id, e));
+  el.querySelector(".vtt").addEventListener("click", () => toggleOpen(t.id));
+  el.querySelector(".vsum").addEventListener("click", () => toggleOpen(t.id));
+  requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove("enter")));
+  return el;
+}
+function toggleOpen(id) {
+  const c = cards.get(id); if (!c) return;
+  const o = !c.el.classList.contains("open");
+  c.el.classList.toggle("open", o);
+  if (o) open.add(id); else open.delete(id);
+  c.el.querySelector(".varrow").title = o ? "Свернуть" : "Подробнее";
+}
+/* the lines: every source file of a step that has them (downloads), otherwise one line per step */
+function slimRows(t) {
+  const rows = [], cur = t.plan.findIndex(s => s.status === "running");
+  t.plan.forEach((s, i) => {
+    const done = s.status === "done", run = s.status === "running";
+    const st = done ? "ok" : run ? "cur" : s.status === "error" ? "cur err" : (cur >= 0 && i > cur) || s.status === "todo" ? "wait" : "";
+    const items = s.items || [];
+    if (items.length) items.forEach((it, k) => {
+      const p = done ? 100 : Math.max(0, Math.min(100, it.pct || 0));
+      rows.push({ key: `${s.id}:${k}`, name: it.n, pct: p, st: p >= 100 ? "ok" : run && p > 0 ? "cur" : st === "ok" ? "ok" : "wait" });
+    });
+    else rows.push({ key: s.id, name: run && s.action === "download" && !(s.pct > 1) ? "Смотрю, что по ссылке…" : s.label,
+      pct: done ? 100 : Math.max(0, Math.min(100, s.pct || 0)), st });
+  });
+  return rows;
+}
+function descOf(t, title) {
+  const words = String(t.text || "").replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim();
+  const fm = (t.plan.find(s => s.action === "download")?.params || {}).first_min;
+  const parts = [];
+  if (words && words.toLowerCase() !== String(title).toLowerCase()) parts.push(words);
+  if (fm && !/перв/i.test(words)) parts.push(`Только первые ${fm} мин каждого исходника`);
+  return parts.join(" · ");
+}
+function slimUpdate(c, t) {
+  const el = c.el;
+  const title = t.project || nameOf(t);
+  el.querySelector(".vname").textContent = title;
+  el.querySelector(".vname").title = t.text || "";
+  const live = ["running", "waiting_render", "planning"].includes(t.state);
+  ["done", "error", "waiting", "parsing", "paused"].forEach(k => el.classList.remove(k));
+  if (t.state === "done") el.classList.add("done");
+  if (t.state === "error") el.classList.add("error");
+  if (t.state === "waiting_render" || t.auto_run) el.classList.add("waiting");
+  if (t.state === "planning") el.classList.add("parsing");
+  if (t.state === "cancelled") el.classList.add("paused");
+  const ov = t.state === "done" ? 100 : Math.max(0, Math.min(100, t.pct || 0));
+  el.querySelector(".vsum .bar > i").style.width = ov.toFixed(1) + "%";
+  el.querySelector(".vsum .vpct").textContent = ov < 10 && ov > 0 ? ov.toFixed(1) + "%" : Math.floor(ov) + "%";
+  const p = el.querySelector(".vpath");
+  p.textContent = short(t.out_dir); p.title = "Открыть в Finder";
+  const d = descOf(t, title);
+  el.querySelector(".tdesc").textContent = d;
+  el.querySelector(".tdesc").classList.toggle("hidden", !d);
+  // stop under the ×: a square while it works, ▶ to continue after a stop / an error
+  const sb = el.querySelector(".tstop");
+  const canGo = ["cancelled", "error"].includes(t.state) || (t.state === "ready" && t.plan.length);
+  sb.innerHTML = live ? I.stop : PLAY;
+  sb.title = live ? "Остановить" : t.state === "ready" ? "Запустить" : "Продолжить";
+  sb.dataset.a = live ? "stop" : t.state === "ready" ? "run" : "retry";
+  sb.classList.toggle("off", !live && !canGo);
+  el.querySelector(".vfolder").classList.toggle("off", !t.out_exists);
+  // lines
+  const rows = slimRows(t), key = rows.map(r => r.key + "=" + r.name).join("|");
+  const box = el.querySelector(".vstages");
+  if (box.dataset.k !== key) {
+    box.dataset.k = key;
+    box.innerHTML = rows.map(r => `<div class="vst" data-k="${esc(r.key)}"><span class="vsn"><i class="vck">${I.ok}</i><span class="tnm" title="${esc(r.name)}">${esc(r.name)}</span></span>
+      <div class="bar"><i></i></div><span class="vpct"></span></div>`).join("");
+  }
+  rows.forEach(r => {
+    const row = box.querySelector(`.vst[data-k="${CSS.escape(r.key)}"]`); if (!row) return;
+    row.className = "vst " + r.st;
+    row.querySelector(".bar > i").style.width = r.pct.toFixed(1) + "%";
+    row.querySelector(".vpct").textContent = r.pct >= 100 ? "100%" : r.pct > 0 && r.pct < 10 ? r.pct.toFixed(1) + "%" : Math.floor(r.pct) + "%";
+  });
+  // one quiet line: what is happening now / the error / what it waits for
+  const runSt = t.plan.find(s => s.status === "running");
+  let note = "", kind = "";
+  if (t.state === "planning") note = "Разбираю задачу…";
+  else if (t.state === "error") { note = t.error || "Ошибка"; kind = "err"; }
+  else if (t.state === "cancelled") note = "Остановлено · всё скачанное сохранено";
+  else if (t.state === "waiting_render") note = t.msg || "Жду конца рендера";
+  else if (t.state === "done") note = "Готово";
+  else if (t.state === "ready") note = [t.question, ...(t.notes || [])].filter(Boolean).join(" · ");
+  else if (runSt) note = runSt.msg && !/^Скачиваю…$/.test(runSt.msg) ? runSt.msg : (t.eta ? "Осталось ≈ " + VG.fmtClock(t.eta) : "");
+  const n = el.querySelector(".vnote");
+  n.textContent = note; n.className = "vnote" + (kind ? " " + kind : "");
+  // requirement cards (a model to download / sign in) — only when the task really waits for one
+  const rq = (t.needs || []).filter(x => !x.met).length ? reqHtml(t) : "";
+  const rbox = el.querySelector(".treqs");
+  if (rbox.dataset.h !== rq) { rbox.dataset.h = rq; rbox.innerHTML = rq; }
+  c.t = t;
+}
+function delDialog(id) {
+  const t = cards.get(id)?.t; if (!t) return;
+  G("tdlg")?.remove();
+  const live = ["running", "waiting_render", "planning"].includes(t.state);
+  const m = document.createElement("div"); m.id = "tdlg"; m.className = "tdlg";
+  m.innerHTML = `<div class="tdlg-box"><b>Удалить «${esc(t.project || nameOf(t))}»?</b>
+    <p>${live ? "Задача ещё идёт — остановлю её." : ""} Можно убрать только задачу или вместе со всем, что она скачала и сделала.</p>
+    <div class="tdlg-b"><button class="btn" data-d="no">Отмена</button><button class="btn" data-d="task">Удалить задачу</button>
+    <button class="btn danger" data-d="files">Удалить с исходниками</button></div></div>`;
+  document.body.appendChild(m);
+  requestAnimationFrame(() => m.classList.add("on"));
+  const close = () => { m.classList.remove("on"); setTimeout(() => m.remove(), 200); document.removeEventListener("keydown", esc_); };
+  const esc_ = (e) => { if (e.key === "Escape") close(); };
+  document.addEventListener("keydown", esc_);
+  m.onclick = (e) => {
+    const d = e.target.closest("[data-d]")?.dataset.d;
+    if (!d && e.target !== m) return;
+    close();
+    if (!d || d === "no") return;
+    const c = cards.get(id);
+    if (c) { c.el.classList.add("leaving"); setTimeout(() => { c.el.remove(); cards.delete(id); VG.modes.ve.layout?.(); }, 320); }
+    post(id, "delete", { files: d === "files" });
+  };
+}
+
 function render(tasks, box) {
   const ids = new Set(tasks.map(t => t.id));
   for (const [id, c] of cards) if (!ids.has(id)) { c.el.remove(); cards.delete(id); }
   tasks.forEach(t => {
     let c = cards.get(t.id);
-    if (!c) { c = { el: skeleton(t), sig: "" }; cards.set(t.id, c); box.prepend(c.el); box.scrollTo({ top: 0, behavior: "smooth" }); }
+    const slim = isSlim(t);
+    if (c && c.slim !== slim) { const old = c.el; c = { el: slim ? slimSkeleton(t) : skeleton(t), sig: "", slim }; old.replaceWith(c.el); cards.set(t.id, c); }
+    if (!c) { c = { el: slim ? slimSkeleton(t) : skeleton(t), sig: "", slim }; cards.set(t.id, c); box.prepend(c.el); box.scrollTo({ top: 0, behavior: "smooth" }); }
+    if (slim) { slimUpdate(c, t); return; }
     update(c, t);
     if (isUps(t) && t.state === "ready" && !sceneSeen.has(t.id) && (t.plan[0].suggest || []).length && !G("ups-scene")) openScene(t);
   });
@@ -442,7 +595,9 @@ async function onClick(id, e) {
     return;
   }
   if (a === "openout") return post(id, "open");
-  if (a === "fold") { c.el.classList.toggle("open"); if (c.el.classList.contains("open")) open.add(id); else open.delete(id); return; }
+  if (a === "fold") { if (c.slim) return toggleOpen(id); c.el.classList.toggle("open"); if (c.el.classList.contains("open")) open.add(id); else open.delete(id); return; }
+  if (a === "del") return delDialog(id);
+  if (a === "stop") return post(id, "cancel");
   if (a === "edit") {
     edits.has(id) ? edits.delete(id) : edits.add(id);
     c.sig = ""; update(c, t); return;
