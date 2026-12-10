@@ -1883,6 +1883,14 @@ def api_mic_start():
                                             if busy else "Ставлю распознавание речи GigaAM (~1,3 ГБ) — прогресс в кружке "
                                             "сверху. Когда закончится, нажми микрофон ещё раз")
                            + (f". Прошлая попытка: {err}" if err else ""))
+        if not which("ffmpeg"):          # 2026-12-10: without ffmpeg the recording can't become WAV -> no text at all
+            from . import setup
+            st = (setup.JOBS.get("tools") or {}).get("state")
+            if st not in ("queued", "running"):
+                setup.enqueue(["tools"])
+            log("[mic] no ffmpeg, installing tools")
+            return jsonify(ok=False, error="Докачиваю ffmpeg для голосового ввода — прогресс в кружке сверху. "
+                                           "Когда закончится, нажми микрофон ещё раз")
         _mic.clear()
         _warm_gm()
         return jsonify(ok=True, web=True)

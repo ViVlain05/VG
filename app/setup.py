@@ -710,6 +710,9 @@ def _fetch_bin(name: str, url: str, how: str, progress) -> None:
             got += len(b)
             if total:
                 progress(got / total)
+    if total and got < total:          # 2026-12-10, the brother's PC: a cut-off ffmpeg zip left VG without ffmpeg
+        tmp.unlink(missing_ok=True)
+        raise RuntimeError(f"{name} скачался не до конца — проверь интернет и нажми ещё раз")
     out = BIN / exe(name)
     if how == "raw":
         tmp.replace(out)
