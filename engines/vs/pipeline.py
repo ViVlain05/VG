@@ -653,9 +653,17 @@ def remote_core(orig: Path, work: Path, job: dict, duration: float, mix_len: int
                            "-F", f"file=@{flac}"], 1800))["id"]
     log("remote job", jid)
     emit("separate", 0.0, "На компе: в очереди", pc_job=jid, waiting=True)
-    last = None
+    last, lost = None, 0.0
     while True:
-        j = json.loads(curl([f"{host}/jobs/{jid}"], 20))
+        try:
+            j = json.loads(curl([f"{host}/jobs/{jid}"], 20))
+            lost = 0.0
+        except RuntimeError as e:                   # the PC's worker restarts now and then and goes on with the same job
+            lost = lost or time.time()
+            if not str(e).startswith(("комп не в сети", "комп: curl:")) or time.time() - lost > 300:
+                raise
+            time.sleep(3)
+            continue
         st = j.get("status")
         if st == "done":
             break

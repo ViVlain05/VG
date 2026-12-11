@@ -111,6 +111,26 @@ def test_img_lanes():
     print("img lanes ok")
 
 
+def test_img_connection_lost():
+    """The worker on the PC restarts in the middle: VG waits and takes the result, no «curl: (56)» error."""
+    PC["free"] = True
+    ok, n = pc_remote.status, {"v": 0}
+
+    def flaky(jid):
+        n["v"] += 1
+        if n["v"] <= 1:
+            raise pc_remote.Offline("curl: (56) Recv failure: Connection reset by peer")
+        return ok(jid)
+    pc_remote.status = flaky
+    try:
+        g = C.post("/img/api/generate", json={"prompt": "обрыв", "where": "pc"}).get_json()["gen"]["id"]
+        wait(lambda: (item("img", g) or {}).get("state") == "done", msg="a lost connection killed the PC job")
+    finally:
+        pc_remote.status = ok
+        PC["free"] = False
+    print("connection lost ok")
+
+
 def test_vs_lanes():
     started = []
     gate = threading.Event()
@@ -210,6 +230,7 @@ def test_ccvpn():
 
 if __name__ == "__main__":
     test_img_lanes()
+    test_img_connection_lost()
     test_vs_lanes()
     test_panel()
     test_pcfree()

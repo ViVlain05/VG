@@ -666,6 +666,9 @@ def _run_gen(gid: str) -> None:
             _w["last_used"] = time.time()
 
 
+PC_LOST_S = 300                        # a PC job survives a lost connection this long
+
+
 def _run_pc(gid: str, g: dict, upd) -> None:
     """The same generation on the home PC (FLUX 3 Image Klein, CUDA): refs / edit source go up in a zip, PNGs come back.
     While the PC is offline or busy (games) the job waits — and can be pulled back to the Mac (_move)."""
@@ -699,11 +702,21 @@ def _run_pc(gid: str, g: dict, upd) -> None:
                 zf.writestr("job.json", json.dumps(job, ensure_ascii=False))
             jid = pc_remote.submit("image", z, {})
             upd(pc_job=jid, status_text="На компе: в очереди…", waiting=True)
+            lost = 0.0
             while True:
                 if gid in _cancel:
                     pc_remote.cancel(jid)
                     raise RuntimeError("cancelled")
-                j = pc_remote.status(jid)
+                try:
+                    j = pc_remote.status(jid)
+                    lost = 0.0
+                except pc_remote.Offline:                 # its worker restarts now and then and goes on with the same job
+                    lost = lost or time.time()
+                    if time.time() - lost > PC_LOST_S:
+                        raise
+                    upd(status_text="Связь с компом прервалась — жду", waiting=True)
+                    time.sleep(3)
+                    continue
                 st = j.get("status")
                 if gid in _move:
                     if st in ("queued", "waiting"):           # not started there yet: take it back

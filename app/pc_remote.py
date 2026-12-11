@@ -33,6 +33,10 @@ def configured() -> bool:
     return bool(token() and host())
 
 
+class Offline(RuntimeError):
+    """No connection (the PC is off, its worker restarts): worth trying again, the job itself may be fine."""
+
+
 def _curl(args: list[str], timeout: float, out: str | None = None) -> str:
     cmd = ["curl", "-sS", "--fail-with-body", "-m", str(int(timeout)), "-H", f"x-token: {token()}", *args]
     if out:
@@ -42,6 +46,8 @@ def _curl(args: list[str], timeout: float, out: str | None = None) -> str:
         msg = (r.stdout or r.stderr or "").strip()
         if r.returncode in (7, 28):
             msg = "комп не в сети (выключен или нет Tailscale)"
+        if r.returncode in (7, 18, 28, 35, 52, 55, 56):      # refused / cut off / timeout / reset
+            raise Offline(msg[:300] or f"curl {r.returncode}")
         raise RuntimeError(msg[:300] or f"curl {r.returncode}")
     return r.stdout
 
