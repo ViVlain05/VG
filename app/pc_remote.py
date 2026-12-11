@@ -95,10 +95,12 @@ def cancel(jid: str) -> None:
         pass
 
 
-def free() -> dict:
+def free(now: bool = False) -> dict:
     """Close games/apps on the PC: a 2-min countdown window there first (input cancels), refused while something
-    renders or downloads. Blocks up to ~3.5 min -> {"result": closed|cancelled|blocked|timeout, ...}."""
-    out = json.loads(_curl([f"{host()}/free", "-F", "warn=true", "-F", "force=false"], 230))
+    renders or downloads. Blocks up to ~3.5 min -> {"result": closed|cancelled|blocked|timeout, ...}.
+    now=True: the emergency reset — no window, no checks, also in the middle of the countdown."""
+    out = json.loads(_curl([f"{host()}/free", "-F", f"warn={'false' if now else 'true'}",
+                            "-F", f"force={'true' if now else 'false'}"], 120 if now else 230))
     _health["t"] = 0.0
     return out
 

@@ -27,7 +27,7 @@ const LITE = /Windows/i.test(navigator.userAgent) || (navigator.hardwareConcurre
 if (LITE) document.documentElement.classList.add("lite");
 const VG = window.VG = {
   lite: LITE,
-  mode: "cc", modes: {}, $,                              // the app opens on the AI chat (LAI by default, see cc.py start())
+  mode: "cc", modes: {}, $,                              // the app opens on the AI chat (the first AI by priority, see cc.py default_engine())
   esc: (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])),
   async api(path, body) {
     const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -698,14 +698,20 @@ VG.jobs = {
     el.textContent = fr.text || (!pc.online ? "Комп не в сети" : pc.busy ? "Комп: " + pc.busy : "Комп свободен · RTX 3070 Ti");
     if (fr.state === "error") el.className = "jobs-pc busy";
     // «Освободить»: only while the PC is busy (a game) and someone is logged on; fades in / out
-    const b = $("jobs-free"), run = fr.state === "running";
-    b.classList.toggle("show", run || !!(pc.online && pc.busy && pc.agent));
-    b.classList.toggle("run", run);
-    b.querySelector("span").textContent = run ? "Освобождаю…" : "Освободить";
+    // pressed again during the countdown (or after «не закрыл: рендер») = the emergency reset, right now
+    const b = $("jobs-free"), run = fr.state === "running", now = !!fr.can_now;
+    b.classList.toggle("show", run || now || !!(pc.online && pc.busy && pc.agent));
+    b.classList.toggle("run", run && !now);
+    b.classList.toggle("now", now);
+    b.querySelector("span").textContent = now ? "Сбросить сейчас" : run ? "Освобождаю…" : "Освободить";
+    b.title = now ? "Не ждать отсчёта: закрыть всё на компе сразу" : "Освободить комп: окно с отсчётом 2 мин, потом закрою игры и программы (если ничего не рендерится и не качается)";
   },
   async freePc() {
-    if (!confirm("Освободить комп?\n\nНа компе появится окно с отсчётом 2 минуты (кнопкой или мышкой можно отменить). Потом закроются игры и программы. Если там что-то рендерится или качается — ничего не закрою.")) return;
-    const r = await VG.api("/api/jobs/pcfree", {});
+    const now = !!(this.free || {}).can_now;
+    if (now) {
+      if (!confirm("Сбросить комп прямо сейчас?\n\nБез отсчёта и без проверок: закрою все игры и программы, даже если там что-то рендерится или качается. Несохранённое пропадёт.")) return;
+    } else if (!confirm("Освободить комп?\n\nНа компе появится окно с отсчётом 2 минуты (кнопкой или мышкой можно отменить). Потом закроются игры и программы. Если там что-то рендерится или качается — ничего не закрою.")) return;
+    const r = await VG.api("/api/jobs/pcfree", { now });
     if (!r.ok) { VG.toast(r.error || "Не получилось"); return; }
     this.free = r.free || {}; this.pcLine();
   },

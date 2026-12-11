@@ -1043,6 +1043,31 @@ def _ensure_waiter() -> None:
         _wait_th["t"].start()
 
 
+def default_engine() -> str:
+    """The AI the app opens on: the first one that is on and ready, by the order in Settings → Персонализация — the same
+    pick as cc.js load(). It used to be LAI here and the page switched to Claude Code half a second later (2026-12-12)."""
+    from . import local_llm, prefs
+    p = prefs.load()
+    for k in p["order"]["ai"]:
+        eng = prefs.ENGINE_KEY.get(k)                # None: IMG is its own mode
+        if not eng or not p["engines"].get(k):
+            continue
+        try:
+            if eng == "claude":
+                ok = claude_ok()
+            elif eng == "local":
+                ok = bool(local_installed()) and local_llm.VENV_PY.exists()
+            else:
+                g = cli_mod(eng).public()
+                ok = g["installed"] and g["logged_in"]
+        except Exception as e:  # noqa: BLE001
+            log(f"[cc] default engine {eng}:", e)
+            ok = False
+        if ok:
+            return eng
+    return "claude"
+
+
 def start() -> None:
     import_pending()
     threading.Thread(target=_ops_loop, name="cc-ops", daemon=True).start()
@@ -1061,10 +1086,10 @@ def start() -> None:
     try:
         from . import local_llm
         local_llm.kill_stale()     # a model server left behind by a crashed VG
+        first = default_engine()
         with _lock:                # local turns can't survive a restart: say so instead of spinning forever
             st = load()
-            # the app opens on LAI (the local chat) after every restart; CC when the local model isn't usable yet
-            st["settings"]["engine"] = "local" if local_installed() and local_llm.VENV_PY.exists() else "claude"
+            st["settings"]["engine"] = first
             hit = [c for c in st["chats"] if (c.get("engine") == "local" or c.get("device") == "pc") and c.get("status") == "running"]
             for c in hit:
                 c["status"], c["status_text"] = "error", "Прервано: VG был закрыт"

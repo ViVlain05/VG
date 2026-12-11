@@ -172,6 +172,23 @@ def test_pcfree():
     C.post("/api/jobs/pcfree", json={})
     wait(lambda: C.get("/api/jobs").get_json()["free"]["state"] == "error")
     assert "ffmpeg" in C.get("/api/jobs").get_json()["free"]["text"]
+    # blocked by a render -> the next press may reset at once; now=True reaches the worker and drops the older answer
+    assert C.get("/api/jobs").get_json()["free"]["can_now"]
+    go2, calls = threading.Event(), []
+
+    def fake_free(now=False):
+        calls.append(now)
+        if not now:
+            go2.wait(5)
+            return {"result": "cancelled"}
+        return {"result": "closed", "closed": ["cs2"]}
+    pc_remote.free = fake_free
+    assert C.post("/api/jobs/pcfree", json={}).get_json()["free"]["can_now"]
+    assert C.post("/api/jobs/pcfree", json={"now": True}).get_json()["ok"]
+    wait(lambda: C.get("/api/jobs").get_json()["free"]["state"] == "done")
+    go2.set(); time.sleep(0.2)
+    fr = C.get("/api/jobs").get_json()["free"]
+    assert calls == [False, True] and fr["state"] == "done" and not fr["can_now"]
     print("pcfree ok")
 
 

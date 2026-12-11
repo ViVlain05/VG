@@ -153,6 +153,11 @@ def boot_html(page: str) -> str:
         attrs += f' style="zoom:{z / 100:g}"'
     page = page.replace('<html lang="ru">', f'<html lang="ru"{attrs}>', 1)
     st = cc.load()["settings"]
+    cli = cc.CLI.get(st.get("engine"))                  # the tab says the engine's name from the first frame
+    tab = "LAI" if st.get("engine") == "local" else cli["tab"] if cli else "CC"
+    page = page.replace('<b id="aiLabel">LAI</b>', f'<b id="aiLabel">{tab}</b>', 1)
+    if cli:
+        page = page.replace('<b id="cc-logoName">Claude Code</b>', f'<b id="cc-logoName">{cli["name"]}</b>', 1)
     if st.get("engine") != "local":                     # Claude Code: the saved model's name from the first frame
         label = next((n for k, n, _ in cc.MODEL_LIST if k == st.get("model")), "Sonnet 5.5")
         page = page.replace('<span id="cc-modelName">Sonnet 5.5</span>', f'<span id="cc-modelName">{escape(label)}</span>', 1)
