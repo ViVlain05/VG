@@ -697,7 +697,12 @@ def _run_pc(gid: str, g: dict, upd) -> None:
                     nm = "source" + (Path(e["source"]).suffix.lower() or ".png")
                     zf.write(e["source"], nm)
                     job["edit"] = {"source": nm, "composite": bool(e.get("composite")), "annotate": e.get("mode") == "annotated",
-                                   "regions": [{"box": r["box"], "mask": r.get("mask")} for r in e.get("regions") or []]}
+                                   "regions": []}
+                    for i, r in enumerate(e.get("regions") or []):      # a brush mask goes along: its path means nothing there
+                        m = f"mask{i}.png" if r.get("mask") and Path(r["mask"]).is_file() else None
+                        if m:
+                            zf.write(r["mask"], m)
+                        job["edit"]["regions"].append({"box": r["box"], "mask": m})
                 job["refs"] = names
                 zf.writestr("job.json", json.dumps(job, ensure_ascii=False))
             jid = pc_remote.submit("image", z, {})

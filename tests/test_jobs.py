@@ -131,6 +131,31 @@ def test_img_connection_lost():
     print("connection lost ok")
 
 
+def test_img_brush_mask_goes_to_pc():
+    """An edit painted with the brush: the mask file is in the zip, the job names it there (not a path on this Mac)."""
+    import zipfile
+    seen = {}
+
+    def grab(kind, file, params):
+        with zipfile.ZipFile(file) as z:
+            seen.update(names=z.namelist(), job=json.loads(z.read("job.json")))
+        raise RuntimeError("enough")
+    real, pc_remote.submit = pc_remote.submit, grab
+    src, mask = Path.home() / "src.png", Path.home() / "m.png"
+    src.write_bytes(b"src"); mask.write_bytes(b"mask")
+    g = {"prompt": "x", "width": None, "height": None, "seed": 1, "n": 1, "refs": [str(src)],
+         "edit": {"source": str(src), "composite": True, "mode": "x", "regions": [{"box": [0, 0, 1, 1], "mask": str(mask)},
+                                                                                  {"box": [0, 0, .5, .5]}]}}
+    try:
+        img._run_pc("gmask", g, lambda **k: None)
+    except RuntimeError as e:
+        assert str(e) == "enough"
+    finally:
+        pc_remote.submit = real
+    assert "mask0.png" in seen["names"] and [r["mask"] for r in seen["job"]["edit"]["regions"]] == ["mask0.png", None]
+    print("brush mask ok")
+
+
 def test_vs_lanes():
     started = []
     gate = threading.Event()
@@ -239,6 +264,7 @@ def test_ccvpn():
 if __name__ == "__main__":
     test_img_lanes()
     test_img_connection_lost()
+    test_img_brush_mask_goes_to_pc()
     test_vs_lanes()
     test_panel()
     test_pcfree()
