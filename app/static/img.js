@@ -295,16 +295,20 @@ function renderFeed() {
   const box = $("feed");
   const items = (sess && sess.items) || [];
   setLayout(items.length > 0);
-  const near = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+  const top = box.scrollTop, near = box.scrollHeight - top - box.clientHeight < 120;
   const sig = JSON.stringify(items.map(g => [g.id, g.status, g.step, g.img_k, g.status_text, g.eta, (g.results || []).length]));
   if (box.dataset.sig === sig) { renderSend(); return; }
   box.dataset.sig = sig;
   const before = target && target.path;
   syncTarget();
   if ((target && target.path) !== before) { renderRefs(); renderOpts(); }
-  box.innerHTML = "";
-  items.forEach(g => {
-    const blk = document.createElement("div"); blk.className = "img-gen";
+  // only the generation that changed is redrawn: rebuilding the whole feed on every step threw the reader to the top
+  const old = new Map([...box.children].map(el => [el.dataset.id, el])), ids = new Set(items.map(g => String(g.id)));
+  old.forEach((el, id) => { if (!ids.has(id)) el.remove(); });
+  items.forEach((g, i) => {
+    const gs = JSON.stringify(g), was = old.get(String(g.id));
+    if (was && was._sig === gs) { if (box.children[i] !== was) box.insertBefore(was, box.children[i] || null); return; }
+    const blk = document.createElement("div"); blk.className = "img-gen"; blk.dataset.id = g.id; blk._sig = gs;
     blk.innerHTML = g.edit ? editBubble(g) : `<div class="img-q"><div class="pr">${esc(g.prompt)}</div>`
       + (g.refs && g.refs.length ? `<div class="rf">${g.refs.map(p => `<img alt="" title="${esc(p)}" src="${mediaUrl(p)}">`).join("")}</div>` : "")
       + `<div class="meta">${esc(genMeta(g))}</div></div>`;
@@ -319,9 +323,9 @@ function renderFeed() {
     if (g.status === "running" || g.status === "queued") blk.appendChild(progress(g));
     else if (g.status === "error") blk.insertAdjacentHTML("beforeend", `<div class="img-err">${esc(g.status_text || "Ошибка")}</div>`);
     else if (g.status === "cancelled" || g.status_text === "Остановлено") blk.insertAdjacentHTML("beforeend", '<div class="img-err soft">Остановлено</div>');
-    box.appendChild(blk);
+    if (was) was.replaceWith(blk); else box.insertBefore(blk, box.children[i] || null);
   });
-  if (near) box.scrollTop = box.scrollHeight;
+  box.scrollTop = near ? box.scrollHeight : top;       // reading above: stay there
   renderSend();
 }
 /* the send button turns into a big «Стоп» while this chat renders and the input is empty */
