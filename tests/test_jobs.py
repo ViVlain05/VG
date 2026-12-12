@@ -209,6 +209,14 @@ def test_pcfree():
     go2.set(); time.sleep(0.2)
     fr = C.get("/api/jobs").get_json()["free"]
     assert calls == [False, True] and fr["state"] == "done" and not fr["can_now"]
+    # «Отдать комп»: straight away; taking it without the countdown only when nobody is logged on
+    modes = []
+    pc_remote.set_mode = modes.append
+    assert C.post("/api/jobs/pcmode", json={"mode": "human"}).get_json()["ok"] and modes == ["human"]
+    assert C.post("/api/jobs/pcmode", json={"mode": "dima"}).status_code == 409
+    pc_remote.health = lambda max_age=10.0: {"online": True, "mode": "human", "agent": False}
+    assert C.post("/api/jobs/pcmode", json={"mode": "dima"}).get_json()["ok"] and modes == ["human", "dima"]
+    assert C.post("/api/jobs/pcmode", json={"mode": "x"}).status_code == 400
     print("pcfree ok")
 
 

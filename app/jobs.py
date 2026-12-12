@@ -27,7 +27,7 @@ def _free_run(n: int, now: bool = False) -> None:
         res = r.get("result")
         closed = r.get("closed") or []
         closed = [closed] if isinstance(closed, str) else closed
-        text = {"closed": "Комп освобождён" + (f": закрыл {len(closed)} прогр." if closed else ""),
+        text = {"closed": "Комп твой" + (f": закрыл {len(closed)} прогр." if closed else ""),
                 "cancelled": "За компом кто-то есть — отменили", "blocked": "Не закрыл: " + str(r.get("reason") or ""),
                 "timeout": "Комп не ответил"}.get(res, str(res))
         FREE.update(state="done" if res == "closed" else "error", text=text, t=time.time(), blocked=res == "blocked")
@@ -77,6 +77,21 @@ def api_pcfree():
                 text="Закрываю всё прямо сейчас…" if now else "На компе окно с отсчётом 2:00 — потом закрою игры")
     threading.Thread(target=_free_run, args=(FREE["n"], now), name="pc-free", daemon=True).start()
     return jsonify(ok=True, free=free_state())
+
+
+@bp.post("/api/jobs/pcmode")
+def api_pcmode():
+    """«Отдать комп»: our jobs there stop and wait. «Взять» goes through pcfree; directly only when nobody is logged on."""
+    m = (request.get_json(silent=True) or {}).get("mode")
+    if m not in ("dima", "human"):
+        return jsonify(ok=False, error="не понял режим"), 400
+    if m == "dima" and pc_remote.health(max_age=5).get("agent"):
+        return jsonify(ok=False, error="за компом может быть человек — нужен отсчёт"), 409
+    try:
+        pc_remote.set_mode(m)
+    except Exception as e:  # noqa: BLE001
+        return jsonify(ok=False, error=str(e)[:200]), 502
+    return jsonify(ok=True, pc=pc_remote.health(max_age=0))
 
 
 @bp.post("/api/pc/ccvpn")

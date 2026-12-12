@@ -111,6 +111,13 @@ def free(now: bool = False) -> dict:
     return out
 
 
+def set_mode(mode: str) -> None:
+    """Whose PC it is: "dima" = the owner's jobs take all of it, "human" = they stop and wait (the person there has the
+    same switch on the screen). free() switches to "dima" by itself once the apps are closed."""
+    _curl([f"{host()}/mode", "-F", f"mode={mode}"], 15)
+    _health["t"] = 0.0
+
+
 def cc_reconnect() -> str:
     """Restart the VPN of the Claude Code sandbox on the PC; the result arrives in health()["cc"]["reply"]."""
     out = json.loads(_curl([f"{host()}/cc/reconnect", "-X", "POST"], 10))

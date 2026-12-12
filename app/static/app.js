@@ -695,22 +695,34 @@ VG.jobs = {
     const pc = this.pc || {}, el = $("jobs-pc");
     el.className = "jobs-pc" + (!pc.online ? " off" : pc.busy ? " busy" : "");
     const fr = this.free || {};
-    el.textContent = fr.text || (!pc.online ? "Комп не в сети" : pc.busy ? "Комп: " + pc.busy : "Комп свободен · RTX 3070 Ti");
+    el.textContent = fr.text || (!pc.online ? "Комп не в сети" : pc.mode === "human" ? "За компом человек" : "Комп: твой режим · RTX 3070 Ti");
     if (fr.state === "error") el.className = "jobs-pc busy";
-    // «Освободить»: only while the PC is busy (a game) and someone is logged on; fades in / out
+    // whose PC it is (Dima, 2026-12-12): «Взять комп» closes everything there, «Отдать комп» stops our jobs
     // pressed again during the countdown (or after «не закрыл: рендер») = the emergency reset, right now
     const b = $("jobs-free"), run = fr.state === "running", now = !!fr.can_now;
-    b.classList.toggle("show", run || now || !!(pc.online && pc.busy && pc.agent));
+    b.classList.toggle("show", run || now || !!pc.online);
+    b.classList.toggle("give", !run && !now && pc.mode !== "human");
     b.classList.toggle("run", run && !now);
     b.classList.toggle("now", now);
-    b.querySelector("span").textContent = now ? "Сбросить сейчас" : run ? "Освобождаю…" : "Освободить";
-    b.title = now ? "Не ждать отсчёта: закрыть всё на компе сразу" : "Освободить комп: окно с отсчётом 2 мин, потом закрою игры и программы (если ничего не рендерится и не качается)";
+    b.querySelector("span").textContent = now ? "Сбросить сейчас" : run ? "Забираю…" : pc.mode === "human" ? "Взять комп" : "Отдать комп";
+    b.title = now ? "Не ждать отсчёта: закрыть всё на компе сразу"
+      : pc.mode === "human" ? "Комп под тебя: окно с отсчётом 2 мин, потом закрою там игры и программы, и твои задачи получат всё железо"
+      : "Отдать комп человеку: твои задачи там остановятся и подождут";
   },
   async freePc() {
     const now = !!(this.free || {}).can_now;
     if (now) {
       if (!confirm("Сбросить комп прямо сейчас?\n\nБез отсчёта и без проверок: закрою все игры и программы, даже если там что-то рендерится или качается. Несохранённое пропадёт.")) return;
-    } else if (!confirm("Освободить комп?\n\nНа компе появится окно с отсчётом 2 минуты (кнопкой или мышкой можно отменить). Потом закроются игры и программы. Если там что-то рендерится или качается — ничего не закрою.")) return;
+    } else if (this.pc?.mode !== "human") {
+      if (!confirm("Отдать комп?\n\nТвои задачи там сразу остановятся и продолжатся, когда заберёшь комп обратно.")) return;
+      const r = await VG.api("/api/jobs/pcmode", { mode: "human" });
+      if (!r.ok) { VG.toast(r.error || "Не получилось"); return; }
+      this.pc = r.pc || this.pc; this.pcLine(); return;
+    } else if (!this.pc.agent) {                       // nobody is logged on: nothing to close
+      const r = await VG.api("/api/jobs/pcmode", { mode: "dima" });
+      if (!r.ok) { VG.toast(r.error || "Не получилось"); return; }
+      this.pc = r.pc || this.pc; this.pcLine(); return;
+    } else if (!confirm("Взять комп под себя?\n\nНа компе появится окно с отсчётом 2 минуты (кнопкой или мышкой можно отменить). Потом закроются игры и программы. Если там что-то рендерится или качается — ничего не закрою.")) return;
     const r = await VG.api("/api/jobs/pcfree", { now });
     if (!r.ok) { VG.toast(r.error || "Не получилось"); return; }
     this.free = r.free || {}; this.pcLine();

@@ -351,6 +351,8 @@ html.lite *, html.lite *::before, html.lite *::after { backdrop-filter:none !imp
 .jobs-free.show { opacity:1; transform:none; pointer-events:auto; max-width:160px; padding:0 11px 0 9px; }
 .jobs-free.show:hover { background:rgba(240,180,106,.18); }
 .jobs-free.run { pointer-events:none; }
+.jobs-free.give { color:#b5b5b5; background:rgba(255,255,255,.06); }
+.jobs-free.show.give:hover { background:rgba(255,255,255,.11); }
 .jobs-free.show.now { color:#ff8f80; background:rgba(255,110,90,.14); }
 .jobs-free.show.now:hover { background:rgba(255,110,90,.24); }
 .jobs-free.run svg { animation:pulse 1.6s ease-in-out infinite; }
