@@ -362,7 +362,62 @@ function renderOpts() {
   $("effortUltra").classList.toggle("hidden", !ultra);
   G().classList.toggle("ultra", ultra);
   renderLimits();
+  renderSig();
 }
+
+/* ---------- the load signal (Dima, 2026-12-16): how hard this chat's context hits the limit, like phone bars.
+   Every step Claude re-reads the whole chat, so the limit a reply costs grows with the context, not with the question.
+   Low < 60K tokens, medium 60–200K, high > 200K (or 70 %+ of the window, near Claude's auto-compact).
+   Click -> what it means + «Сжать» (Claude Code's own /compact). Claude chats only. */
+const SIG_MID = 60_000, SIG_HIGH = 200_000;
+const SIG_NAME = ["", "низкая", "средняя", "высокая"];
+const kTok = (n) => n >= 1e6 ? (n / 1e6).toFixed(1).replace(".0", "") + "M" : n >= 1e3 ? Math.round(n / 1e3) + "K" : String(n || 0);
+function ctxOf(c) {
+  const live = (c && c.run && ["running", "question"].includes(c.status) && c.run.ctx) || null;
+  return live || (c && c.ctx) || null;
+}
+function sigLevel(x) {
+  if (!x || !x.used) return 1;
+  if (x.used >= SIG_HIGH || x.pct >= 70) return 3;
+  return x.used >= SIG_MID ? 2 : 1;
+}
+function renderSig() {
+  const b = $("sig"), c = cur && chatOf(cur);
+  const on = !!c && engineOf(c) === "claude" && !!c.session_id;
+  b.classList.toggle("hidden", !on);
+  if (!on) { $("sigPop").classList.add("hidden"); return; }
+  const x = ctxOf(c), lv = sigLevel(x);
+  b.className = "cc-opt cc-sig lv" + lv;
+  b.title = `Нагрузка на лимит: ${SIG_NAME[lv]}` + (x && x.used ? ` · контекст ${kTok(x.used)}` : x && x.compacted ? " · контекст сжат" : "");
+  if (!$("sigPop").classList.contains("hidden")) sigPop(true);
+}
+function sigPop(refresh) {
+  const p = $("sigPop"), c = cur && chatOf(cur);
+  if (!refresh && !p.classList.contains("hidden")) { p.classList.add("hidden"); return; }
+  if (!c) return;
+  const x = ctxOf(c), lv = sigLevel(x), busy = ["running", "question", "waiting_backend"].includes(c.status) || !!c.pending;
+  const now = x && x.used ? `Контекст чата: <b>${kTok(x.used)}</b> токенов из ${kTok(x.window)}` : x && x.compacted ? "Контекст только что сжат" : "Контекст ещё маленький";
+  p.innerHTML = `<div class="hd"><span class="cc-sigic lv${lv}">${SIG_SVG}</span><b>Нагрузка на лимит: ${SIG_NAME[lv]}</b></div>
+    <div class="now">${now}</div>
+    <p>Перед каждым шагом Claude заново читает весь чат. Чем длиннее переписка, тем больше лимита уходит на каждый ответ, даже на короткий вопрос.</p>
+    <ul class="sc"><li class="lv1"><i></i>Низкая: до ${kTok(SIG_MID)}</li><li class="lv2"><i></i>Средняя: ${kTok(SIG_MID)}–${kTok(SIG_HIGH)}</li><li class="lv3"><i></i>Высокая: больше ${kTok(SIG_HIGH)}</li></ul>
+    <button type="button" class="go" ${busy || !(x && x.used) ? "disabled" : ""}>Сжать контекст</button>
+    <small>${busy ? "Сжать можно, когда Claude закончит ход." : "Claude коротко перескажет чат и продолжит с того же места. Мелкие детали старых сообщений он может забыть."}</small>`;
+  p.classList.remove("hidden");
+  const r = $("sig").getBoundingClientRect();
+  p.style.left = Math.max(8, Math.min(innerWidth - p.offsetWidth - 8, r.left + r.width / 2 - p.offsetWidth / 2)) + "px";
+  p.style.top = Math.max(8, r.top - p.offsetHeight - 10) + "px";
+  p.querySelector(".go").onclick = async (e) => {
+    e.currentTarget.disabled = true;
+    const rr = await api(`/api/chat/${c.id}/compact`, {});
+    if (!rr.ok) { toast(rr.error || "Не получилось"); sigPop(true); return; }
+    p.classList.add("hidden");
+    S = { settings: rr.settings, projects: rr.projects, chats: rr.chats, limits: rr.limits, local: rr.local || S.local, engines: rr.engines || S.engines, devices: rr.devices || S.devices, grok: rr.grok || S.grok, codex: rr.codex || S.codex };
+    msgs = rr.messages || msgs;
+    renderTree(); renderOpts(); renderConv(); poll();
+  };
+}
+const SIG_SVG = '<svg viewBox="0 0 18 14"><rect class="b1" x="1" y="9" width="4" height="4" rx="1"/><rect class="b2" x="7" y="5" width="4" height="8" rx="1"/><rect class="b3" x="13" y="1" width="4" height="12" rx="1"/></svg>';
 let menuFor = null;
 function closeMenu() { $("menu").classList.add("hidden"); menuFor?.classList.remove("open", "ctxon"); menuFor = null; }
 function openMenu(btn, html, onPick, at) {
@@ -831,6 +886,10 @@ function renderConv() {
       el.classList.add("editing");
       el.innerHTML = `<div class="cc-editbox"><textarea class="cc-edit" spellcheck="false">${esc(edVal ?? m.text ?? "")}</textarea>` +
         `<div class="row"><span>Всё, что ниже, заменится новым ответом</span><button type="button" data-ed="cancel">Отмена</button><button type="button" class="go" data-ed="save">Отправить</button></div></div>`;
+    } else if (m.role === "user" && m.kind === "compact") {   // «Сжать» in the load signal -> one quiet line
+      el.className = "cc-msg note";
+      const wait = c && (c.pending === m.id || (c.compacting && c.status !== "done"));
+      el.innerHTML = `<div class="cc-note"><span>${wait ? "Сжимаю контекст…" : "Контекст сжат · расход снова низкий"}</span></div>`;
     } else if (m.role === "user") {
       el.innerHTML = rqHtml(m.reply) + (m.text ? `<div class="bub${m.kind === "answer" ? " ans" : ""}">${esc(m.text)}</div>` : "") +
         (m.files?.length ? `<div class="files">${m.files.map(f => `<span class="cc-chip" data-f="${esc(f)}" title="${esc(f)}">${I.file}<span>${esc(base(f))}</span></span>`).join("")}</div>` : "") +
@@ -996,7 +1055,7 @@ function poll() {
     try {
       const r = await api("/api/state");
       if (r.ok) {
-        const sig = JSON.stringify([r.limits, r.local, r.chats.map(c => [c.id, c.status, c.run, !!c.question, c.rules, c.folds, c.notes, c.plan])]);
+        const sig = JSON.stringify([r.limits, r.local, r.chats.map(c => [c.id, c.status, c.run, !!c.question, c.rules, c.folds, c.notes, c.plan, c.ctx])]);
         if (sig !== lastSig) {
           const was = cur && chatOf(cur);
           lastSig = sig; S = { settings: r.settings, projects: r.projects, chats: r.chats, limits: r.limits, local: r.local || S.local, engines: r.engines || S.engines, devices: r.devices || S.devices, grok: r.grok || S.grok, codex: r.codex || S.codex };
@@ -1326,6 +1385,12 @@ function init() {
   $("model").onclick = modelMenu;
   VG.group("ai", { tab: document.getElementById("aiTab"), sub: document.getElementById("aisub"), items: engineItems, pick: selectEngine });
   $("effort").onclick = effortMenu;
+  $("sig").innerHTML = SIG_SVG;
+  $("sig").onclick = (e) => { e.stopPropagation(); sigPop(); };
+  document.addEventListener("pointerdown", (e) => {
+    if (!e.target.closest("#cc-sigPop, #cc-sig")) $("sigPop").classList.add("hidden");
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("sigPop").classList.add("hidden"); });
   document.addEventListener("mousedown", (e) => { if (menuFor && !e.target.closest("#cc-menu") && !e.target.closest(".cc-opt") && e.button === 0) closeMenu(); });
   $("panel").addEventListener("contextmenu", (e) => e.preventDefault());   // no browser menu in the panel
   document.addEventListener("selectionchange", () => { clearTimeout(selPop._t); selPop._t = setTimeout(() => VG.mode === "cc" && selPop(), 180); });

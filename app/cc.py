@@ -310,9 +310,10 @@ _ost: dict = {"t": 0.0, "v": {}}
 OWNER_CAP = 90.0      # % of the weekly plan the owner may spend through VG (Dima, 2026-12-06); devices get 10% each
 
 
-def report_spend(cost, started) -> None:
+def report_spend(cost, started, cid: str | None = None) -> None:
     """The owner's own Claude Code turn -> the hub's ledger (2026-12-09: each actor is charged only its own tokens).
-    A paired device doesn't report: the hub counts its turns itself."""
+    A paired device doesn't report: the hub counts its turns itself. `cost` is the session's running total
+    (total_cost_usd); with `cid` the hub keeps only this turn's part of it (2026-12-16)."""
     try:
         cost = float(cost or 0)
     except (TypeError, ValueError):
@@ -323,6 +324,8 @@ def report_spend(cost, started) -> None:
     if hub.connected() or not hub.owner_base():
         return
     body = {"cost": cost, "t0": float(started or 0), "t1": time.time()}
+    if cid:
+        body["cid"] = cid
 
     def go():
         try:
@@ -696,6 +699,12 @@ def apply_event(chat: dict, run: dict, ev: dict) -> str | None:
     if t == "system" and ev.get("subtype") == "init" and ev.get("session_id"):
         chat["session_id"] = ev["session_id"]
         run["action"] = "Начинает"
+    elif t == "system" and ev.get("subtype") == "compact_boundary":   # «Сжать» (/compact) or Claude's own auto-compact
+        pre = int((ev.get("compact_metadata") or {}).get("pre_tokens") or 0)
+        win = (run.get("ctx") or chat.get("ctx") or {}).get("window") or CTX_WINDOW.get(norm_model(chat.get("model")), 200_000)
+        run["ctx"], run["compacted"] = None, pre or True
+        chat["ctx"] = {"used": 0, "window": win, "pct": 0, "compacted": pre, "ts": time.time()}
+        run["action"] = "Сжимает контекст"
     elif t == "assistant":
         msg = ev.get("message") or {}
         _usage(run, msg.get("usage") or {}, chat.get("model"))
@@ -743,16 +752,24 @@ def apply_event(chat: dict, run: dict, ev: dict) -> str | None:
             chat["session_id"] = ev["session_id"]
         run["cost"] = ev.get("total_cost_usd")
         if (chat.get("engine") or "claude") == "claude":
-            report_spend(run["cost"], run.get("started"))
+            report_spend(run["cost"], run.get("started"), chat.get("id"))
         mu = next(iter((ev.get("modelUsage") or {}).values()), None) or {}
         if mu.get("contextWindow"):
             run["ctx"] = dict(run.get("ctx") or {"used": 0, "pct": 0}, window=int(mu["contextWindow"]))
             if run["ctx"]["used"]:
                 run["ctx"]["pct"] = round(min(100.0, 100.0 * run["ctx"]["used"] / run["ctx"]["window"]), 1)
+        if (run.get("ctx") or {}).get("used"):        # outlives the turn: the load signal next to the chat's input
+            chat["ctx"] = dict(run["ctx"], ts=time.time())
         run["pct"] = 100.0 if not ev.get("is_error") else run["pct"]
         run["eta"] = 0 if not ev.get("is_error") else None
         if ev.get("is_error"):
             run["error"] = str(ev.get("result") or "ошибка")[:300]
+        if chat.get("compacting") and not ev.get("is_error"):   # the «Сжать» turn: no reply bubble, just the line
+            chat.pop("compacting", None)
+            if not run.get("compacted"):                         # no boundary event seen: assume it worked
+                chat["ctx"] = {"used": 0, "window": (chat.get("ctx") or {}).get("window") or 200_000, "pct": 0,
+                               "compacted": True, "ts": time.time()}
+            return ""
         return str(ev.get("result") or "")
     return None
 
@@ -1485,6 +1502,7 @@ def api_send():
     c["updated"] = now
     c["status"], c["status_text"] = "waiting_backend", _waiting(c)
     c["pending"] = msg["id"]           # the message the backend will pick up once claude is wired
+    c.pop("compacting", None)          # a «Сжать» that failed must not swallow this reply
     save_messages(c["id"], msgs)
     save(s)
     log("[cc] message stored", c["id"], len(text), "chars,", len(files), "files")
@@ -1615,6 +1633,21 @@ def api_chat_action(cid, action):
         save(s)
         if AUTO_RUN:
             continue_turn(cid)
+        return jsonify(ok=True, chat=c, messages=msgs_out(c, msgs), **public(s))
+    elif action == "compact":      # the load signal's «Сжать»: Claude Code's own /compact on this chat's session
+        if engine_of(c) != "claude" or not c.get("session_id"):
+            return jsonify(ok=False, error="Сжимать пока нечего")
+        if c.get("status") in ("running", "question") or c.get("pending"):
+            return jsonify(ok=False, error="Дождись, пока Claude закончит ход")
+        now = time.time()
+        msgs = messages(cid)
+        m = {"id": _id("m"), "role": "user", "text": "/compact", "files": [], "ts": now, "kind": "compact"}
+        msgs.append(m)
+        save_messages(cid, msgs)
+        c.update(pending=m["id"], compacting=True, updated=now, status="waiting_backend", status_text=_waiting(c))
+        save(s)
+        if AUTO_RUN:
+            start_turn(cid)
         return jsonify(ok=True, chat=c, messages=msgs_out(c, msgs), **public(s))
     elif action == "answer":       # the user's picks for Claude's AskUserQuestion -> next turn of the same session
         q = c.get("question") or {}
