@@ -367,9 +367,10 @@ function renderOpts() {
 
 /* ---------- the load signal (Dima, 2026-12-16): how hard this chat's context hits the limit, like phone bars.
    Every step Claude re-reads the whole chat, so the limit a reply costs grows with the context, not with the question.
-   Low < 60K tokens, medium 60–200K, high > 200K (or 70 %+ of the window, near Claude's auto-compact).
-   Click -> what it means + «Сжать» (Claude Code's own /compact). Claude chats only. */
-const SIG_MID = 60_000, SIG_HIGH = 200_000;
+   Low < 200K tokens, medium 200–500K, high > 500K (Dima, 2026-12-16; or 70 %+ of a smaller window, near auto-compact).
+   Click -> a small card: level, a blue bar «312K / 1M», «Сжать» (Claude Code's own /compact); the why sits under (i). */
+const SIG_MID = 200_000, SIG_HIGH = 500_000;
+const SIG_INFO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5"/><circle cx="12" cy="7.8" r=".6" fill="currentColor"/></svg>';
 const SIG_NAME = ["", "низкая", "средняя", "высокая"];
 const kTok = (n) => n >= 1e6 ? (n / 1e6).toFixed(1).replace(".0", "") + "M" : n >= 1e3 ? Math.round(n / 1e3) + "K" : String(n || 0);
 function ctxOf(c) {
@@ -393,20 +394,21 @@ function renderSig() {
 }
 function sigPop(refresh) {
   const p = $("sigPop"), c = cur && chatOf(cur);
+  if (p.parentElement !== $("opts")) $("opts").appendChild(p);   // anchored by CSS to the options row: no coordinates, so
+                                                                // the UI zoom (html zoom, Ctrl +/-) can't throw it off-screen
   if (!refresh && !p.classList.contains("hidden")) { p.classList.add("hidden"); return; }
   if (!c) return;
   const x = ctxOf(c), lv = sigLevel(x), busy = ["running", "question", "waiting_backend"].includes(c.status) || !!c.pending;
-  const now = x && x.used ? `Контекст чата: <b>${kTok(x.used)}</b> токенов из ${kTok(x.window)}` : x && x.compacted ? "Контекст только что сжат" : "Контекст ещё маленький";
-  p.innerHTML = `<div class="hd"><span class="cc-sigic lv${lv}">${SIG_SVG}</span><b>Нагрузка на лимит: ${SIG_NAME[lv]}</b></div>
-    <div class="now">${now}</div>
-    <p>Перед каждым шагом Claude заново читает весь чат. Чем длиннее переписка, тем больше лимита уходит на каждый ответ, даже на короткий вопрос.</p>
-    <ul class="sc"><li class="lv1"><i></i>Низкая: до ${kTok(SIG_MID)}</li><li class="lv2"><i></i>Средняя: ${kTok(SIG_MID)}–${kTok(SIG_HIGH)}</li><li class="lv3"><i></i>Высокая: больше ${kTok(SIG_HIGH)}</li></ul>
-    <button type="button" class="go" ${busy || !(x && x.used) ? "disabled" : ""}>Сжать контекст</button>
-    <small>${busy ? "Сжать можно, когда Claude закончит ход." : "Claude коротко перескажет чат и продолжит с того же места. Мелкие детали старых сообщений он может забыть."}</small>`;
+  const used = (x && x.used) || 0, win = (x && x.window) || 1_000_000, fill = Math.max(used ? 2 : 0, Math.min(100, 100 * used / win));
+  p.innerHTML = `<div class="hd"><span class="cc-sigic lv${lv}">${SIG_SVG}</span><b>Нагрузка на лимит: ${SIG_NAME[lv]}</b>
+      <span class="inf" tabindex="0">${SIG_INFO}<span class="tipbox">
+        <p>Перед каждым шагом Claude заново читает весь чат. Чем длиннее переписка, тем больше лимита уходит на каждый ответ, даже на короткий вопрос.</p>
+        <ul class="sc"><li class="lv1"><i></i>Низкая: до ${kTok(SIG_MID)}</li><li class="lv2"><i></i>Средняя: ${kTok(SIG_MID)}–${kTok(SIG_HIGH)}</li><li class="lv3"><i></i>Высокая: больше ${kTok(SIG_HIGH)}</li></ul>
+        <p>«Сжать контекст»: Claude коротко перескажет чат и продолжит с того же места, мелкие детали старых сообщений может забыть. Сжать можно, когда Claude закончит ход.</p>
+      </span></span></div>
+    <div class="sbar"><span class="ln"><i style="width:${fill}%"></i></span><span class="num">${x && x.compacted && !used ? "сжат" : kTok(used) + " / " + kTok(win)}</span></div>
+    <button type="button" class="go" ${busy || !used ? "disabled" : ""}>Сжать контекст</button>`;
   p.classList.remove("hidden");
-  const r = $("sig").getBoundingClientRect();
-  p.style.left = Math.max(8, Math.min(innerWidth - p.offsetWidth - 8, r.left + r.width / 2 - p.offsetWidth / 2)) + "px";
-  p.style.top = Math.max(8, r.top - p.offsetHeight - 10) + "px";
   p.querySelector(".go").onclick = async (e) => {
     e.currentTarget.disabled = true;
     const rr = await api(`/api/chat/${c.id}/compact`, {});
@@ -1390,7 +1392,8 @@ function init() {
   document.addEventListener("pointerdown", (e) => {
     if (!e.target.closest("#cc-sigPop, #cc-sig")) $("sigPop").classList.add("hidden");
   });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("sigPop").classList.add("hidden"); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" || e.ctrlKey || e.metaKey) $("sigPop").classList.add("hidden"); });
+  addEventListener("resize", () => { if (!$("sigPop").classList.contains("hidden")) sigPop(true); });
   document.addEventListener("mousedown", (e) => { if (menuFor && !e.target.closest("#cc-menu") && !e.target.closest(".cc-opt") && e.button === 0) closeMenu(); });
   $("panel").addEventListener("contextmenu", (e) => e.preventDefault());   // no browser menu in the panel
   document.addEventListener("selectionchange", () => { clearTimeout(selPop._t); selPop._t = setTimeout(() => VG.mode === "cc" && selPop(), 180); });
