@@ -26,9 +26,14 @@
     <nav class="modes" id="modes">
       <span class="pill" id="pill"></span>
       <button class="m cc on" data-tab="ai" data-mode="cc" id="aiTab" title="ИИ: CC — Claude Code · LAI — локальная модель (⌘5) · наведи — все"><b id="aiLabel">LAI</b><i class="dot"></i></button>
-      <button class="m" data-tab="tools" data-mode="vd" id="toolsTab" title="Инструменты: VD · VE · VC · GM · VS (⌘1–4, ⌘6) · наведи — все"><b id="toolsLabel">VD</b><i class="dot"></i></button>
+      <i class="msep" id="modesSep"></i>
+      <button class="m sec" data-tab="ve" data-mode="ve" id="veTab" title="Монтаж и загрузка видео (⌘1)"><b>VE</b><i class="dot"></i></button>
+      <button class="m sec" data-tab="ad" data-mode="gm" id="adTab" title="Аудио · наведи — все"><b>AD</b><i class="dot"></i></button>
+      <button class="m sec" data-tab="ph" data-mode="img" id="phTab" title="Фото · наведи — все"><b>PH</b><i class="dot"></i></button>
+      <button class="m sec" data-tab="tr" data-mode="tr" id="trTab" title="Переводчик RU ↔ EN (⌘7)"><b>TR</b><i class="dot"></i></button>
       <div class="submenu" id="aisub" role="menu"></div>
-      <div class="submenu" id="toolsub" role="menu"></div>
+      <div class="submenu names" id="adsub" role="menu"></div>
+      <div class="submenu names" id="phsub" role="menu"></div>
     </nav>
   </header>
 
@@ -174,7 +179,7 @@
     <section class="view" id="view-ve">
       <div class="ve-wrap" id="ve-wrap">
         <div class="ve-head" id="ve-head">
-          <div class="dtop"><div class="logo">VideoEdit<span>.</span></div></div>
+          <div class="dtop"><div class="logo">VE<span>.</span></div></div>
           <form class="field ibar" id="ve-form" autocomplete="off">
             <textarea id="ve-text" rows="1" spellcheck="false" placeholder="Ссылка, файл, папка, задача"></textarea>
             <button class="send enter" id="ve-send" type="submit" title="Запустить (Enter)">
@@ -507,7 +512,8 @@
         <div class="scard sorder">
           <p class="sohint">Перетаскивай. Первый слева открывается по умолчанию, в таком же порядке — меню сверху.</p>
           <div class="sogroup"><small>ИИ</small><div class="sorow" id="set-orderAi" data-g="ai"></div></div>
-          <div class="sogroup"><small>Инструменты</small><div class="sorow" id="set-orderTools" data-g="tools"></div></div>
+          <div class="sogroup"><small>AD</small><div class="sorow" id="set-orderAd" data-g="ad"></div></div>
+          <div class="sogroup"><small>PH</small><div class="sorow" id="set-orderPh" data-g="ph"></div></div>
         </div>
         <div class="shead">Вид</div>
         <div class="scard">

@@ -694,9 +694,9 @@ html.lite *, html.lite *::before, html.lite *::after { backdrop-filter:none !imp
 .modes .m.cc b { transition:color .25s; }
 .modes .m.cc:hover b, .modes .m.cc.on b { color:var(--cc); }
 .modes .pill { transition:box-shadow .35s ease; }
-body:is(.mode-cc, .mode-img) .modes .pill { box-shadow:inset 0 0 0 1px var(--cc-dim), inset 0 1px 0 rgba(255,255,255,.03), 0 4px 14px rgba(0,0,0,.5); }
-body:is(.mode-cc, .mode-img) .modes .m .dot { background:var(--cc); }
-body:is(.mode-cc, .mode-img) .modes .m.busy .dot { animation-name:pulsecc; }
+body.mode-cc .modes .pill { box-shadow:inset 0 0 0 1px var(--cc-dim), inset 0 1px 0 rgba(255,255,255,.03), 0 4px 14px rgba(0,0,0,.5); }
+body.mode-cc .modes .m.cc .dot { background:var(--cc); }
+body.mode-cc .modes .m.cc.busy .dot { animation-name:pulsecc; }
 @keyframes pulsecc { 50% { box-shadow:0 0 0 4px rgba(var(--cc-rgb),.16); } }
 body:is(.mode-cc, .mode-img) .bar > i { background:var(--cc); }
 body:is(.mode-cc, .mode-img) .cc-panel ::selection, body:is(.mode-cc, .mode-img) #view-cc ::selection { background:rgba(var(--cc-rgb),.35); }
@@ -2258,3 +2258,21 @@ html.su-boot body > :not(.setup):not(.toast):not(#pairm):not(script) { visibilit
 .tdlg-b .btn { padding:9px 14px; font-size:14px; }
 .tdlg-b .btn.danger { color:#ff9a9a; background:#2a1515; }
 .tdlg-b .btn.danger:hover { background:#3a1717; }
+
+/* ---------- top bar 2026-12-16: AI │ VE · AD · PH · TR — short letters, no captions; AD / PH menus by full name ---------- */
+.modes { align-items:center; }
+.modes .m.sec { width:64px; }
+.modes #aiTab { width:auto; min-width:76px; padding:0 18px; }
+.modes .m.sec b, .modes #aiTab b { font-size:17px; letter-spacing:.08em; padding-left:.08em; }
+.modes .m.sec .dot { right:10px; top:9px; }
+.modes .msep { width:1px; height:24px; background:#2c2c2c; margin:0 6px; flex:none; z-index:1; }
+.modes .msep.hidden { display:none; }
+.submenu.names { width:auto; gap:2px; }
+.submenu.names .sm { flex-direction:row; align-items:center; justify-content:flex-start; padding:0 16px 0 20px; white-space:nowrap; }
+.submenu.names .sm b { font-size:15px; font-weight:500; letter-spacing:.01em; }
+.submenu.names .sm .dot { position:static; margin-left:14px; flex:none; }
+.submenu.names .sm.on::after { content:""; position:absolute; left:6px; top:50%; width:3px; height:14px; margin-top:-7px; border-radius:2px; background:var(--fg); opacity:.7; }
+/* VE is the one line for links too: VD keeps only its result screens (video card, batch) */
+body.vd-merged #vd-search { display:none !important; }
+.sorow:is([data-g="ad"], [data-g="ph"]) .sop { width:auto; min-width:86px; padding:0 16px; }
+.sorow:is([data-g="ad"], [data-g="ph"]) .sop b { letter-spacing:.01em; font-weight:500; white-space:nowrap; }

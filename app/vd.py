@@ -899,7 +899,7 @@ def api_download():
             section = {"start": round(a, 3), "end": round(b, 3), "accurate": data.get("accurate", True) is not False}
     job_id = uuid.uuid4().hex[:12]
     JOBS[job_id] = {"token": token, "option": INFOS[token]["options"][key], "state": "starting", "section": section,
-                    "percent": 0.0, "speed": None, "eta": None, "path": None, "error": None}
+                    "percent": 0.0, "speed": None, "eta": None, "path": None, "error": None, "created": time.time()}
     threading.Thread(target=_download, args=(job_id,), daemon=True).start()
     return jsonify(ok=True, job=job_id)
 

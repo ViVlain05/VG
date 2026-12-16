@@ -486,7 +486,6 @@ VG.modes.img = {
   init, onKey, togglePanel, setPanel,
   onShow() {
     shown = true; setPanel(false);
-    document.getElementById("aiLabel").textContent = "IMG";
     loadState().then(() => (cur ? openSession(cur) : poll()));
     setTimeout(() => $("text").focus(), 120);
   },

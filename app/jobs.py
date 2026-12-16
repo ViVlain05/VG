@@ -13,7 +13,153 @@ from flask import Blueprint, jsonify, request
 from . import img, pc_remote, vs
 
 bp = Blueprint("jobs", __name__)
-PROVIDERS = {"img": img, "vs": vs}
+_ENDED: dict = {}                    # (mode, id) -> when this panel first saw it finished (modes without an end time)
+
+
+def _ended(mode: str, jid: str, live: bool):
+    if live:
+        return None
+    return _ENDED.setdefault((mode, jid), time.time())
+
+
+def _row(mode, jid, title, kind, state, text, prog, created, ended, cancel=False, output=None) -> dict:
+    return {"mode": mode, "id": jid, "title": title or kind, "kind": kind, "where": "mac", "state": state,
+            "status_text": text or "", "progress": round(max(0.0, min(1.0, prog or 0.0)), 3), "created": created,
+            "ended": ended, "pos": None, "can_where": False, "can_move": False, "can_cancel": cancel, "output": output}
+
+
+class _Vd:
+    """Downloads (VD, now started from VE's line)."""
+    RUN = {"starting": "Начинаю", "downloading": "", "merging": "Склеиваю"}
+
+    @staticmethod
+    def queue_items() -> list[dict]:
+        from . import vd
+        out = []
+        for jid, j in list(vd.JOBS.items()):
+            st = j.get("state")
+            live = st in _Vd.RUN
+            state = "running" if live else st
+            if state not in ("running", "done", "error", "cancelled"):
+                continue
+            info = vd.INFOS.get(j.get("token")) or {}
+            opt = j.get("option") or {}
+            text = j.get("error") if st == "error" else _Vd.RUN.get(st) or " · ".join(
+                x for x in (f"{int(j.get('percent') or 0)}%", j.get("speed") or "") if x)
+            out.append(_row("vd", jid, info.get("title"), "Загрузка" + (f" · {opt.get('label')}" if opt.get("label") else ""),
+                            state, text, (j.get("percent") or 0) / 100, j.get("created"), _ended("vd", jid, live),
+                            cancel=live and bool(j.get("pid")), output=j.get("path")))
+        return out
+
+    @staticmethod
+    def queue_action(jid: str, action: str, where=None) -> str:
+        from . import vd
+        j = vd.JOBS.get(jid)
+        if action != "cancel" or not j:
+            return "эту задачу не переставить"
+        if not j.get("pid") or j.get("state") not in _Vd.RUN:
+            return "уже не идёт"
+        j["state"] = "cancelled"
+        try:
+            import os
+            os.kill(j["pid"], 15)
+        except Exception:  # noqa: BLE001
+            pass
+        return ""
+
+
+class _Ve:
+    """Projects of VE (download -> sync -> cut) — shown here, controlled on their card in VE."""
+
+    @staticmethod
+    def queue_items() -> list[dict]:
+        from . import ve
+        out = []
+        for j in list(ve.JOBS.values()):
+            d = j.d
+            if d.get("dismissed"):
+                continue
+            st, paused = d.get("state"), bool(d.get("paused"))
+            live = st in ("running", "parsing", "waiting")
+            state = ("queued" if paused or st == "waiting" else "running") if live else st
+            if state not in ("running", "queued", "done", "error"):
+                continue
+            try:
+                with j.lock:
+                    prog = j.overall(dict(d))[0] / 100
+            except Exception:  # noqa: BLE001
+                prog = 0.0
+            stages = d.get("stages") or {}
+            msg = next((s.get("msg") for s in stages.values() if s.get("msg") and not s.get("done")), "")
+            text = d.get("error") if st == "error" else "Пауза" if paused else "Ждёт очереди" if st == "waiting" \
+                else "Разбираю задачу…" if st == "parsing" else msg
+            out.append(_row("ve", j.id, (d.get("title") or "Проект").replace(" · ", " — "), "Монтаж", state, text,
+                            1.0 if st == "done" else prog, d.get("created"), _ended("ve", j.id, live)))
+        return out
+
+    @staticmethod
+    def queue_action(jid, action, where=None) -> str:
+        return "это делается на карточке проекта в VE"
+
+
+class _Gm:
+    """Transcription (GigaAM worker: one file at a time)."""
+
+    @staticmethod
+    def queue_items() -> list[dict]:
+        from . import gm
+        if not gm.alive():
+            return []
+        try:
+            import requests
+            job = requests.get(f"http://127.0.0.1:{gm._port}/api/state", timeout=0.6).json().get("job") or {}
+        except Exception:  # noqa: BLE001
+            return []
+        st = job.get("status")
+        if st not in ("running", "done", "error") or not job.get("id"):
+            return []
+        live = st == "running"
+        return [_row("gm", str(job["id"]), job.get("file_name"), "Расшифровка", st,
+                     job.get("error") if st == "error" else "", (job.get("progress") or 0) / 100,
+                     job.get("started") or job.get("created"), _ended("gm", str(job["id"]), live))]
+
+    @staticmethod
+    def queue_action(jid, action, where=None) -> str:
+        return "останови в GM"
+
+
+class _Vc:
+    """Voice Cleaner: its batch of files."""
+
+    @staticmethod
+    def queue_items() -> list[dict]:
+        from pathlib import Path
+        from . import vc
+        out = []
+        for it in list(vc._items):
+            st = it.get("status")
+            state = {"stopped": "cancelled"}.get(st, st)
+            if state not in ("running", "queued", "done", "error", "cancelled"):
+                continue
+            live = state in ("running", "queued")
+            name = it.get("name") or Path(str(it.get("path") or "")).name
+            out.append(_row("vc", str(it.get("id")), name, "Чистый голос", state,
+                            it.get("error") if st == "error" else it.get("stage"), it.get("progress"),
+                            it.get("added"), _ended("vc", str(it.get("id")), live), output=it.get("out")))
+        return out
+
+    @staticmethod
+    def queue_action(jid, action, where=None) -> str:
+        return "останови в VC"
+
+
+PROVIDERS = {"img": img, "vs": vs, "vd": _Vd, "ve": _Ve, "gm": _Gm, "vc": _Vc}
+try:                                     # SND (music and sounds) — when that mode is in this build
+    from . import snd as _snd            # noqa: E402
+    if hasattr(_snd, "queue_items"):
+        PROVIDERS["snd"] = _snd
+except Exception:  # noqa: BLE001
+    pass
 ACTIVE = ("running", "waiting", "queued")
 # «освободить комп»: "" | running | done | error; now = the emergency reset runs; n = the latest press (older answers are dropped)
 FREE: dict = {"state": "", "text": "", "t": 0.0, "now": False, "blocked": False, "n": 0}

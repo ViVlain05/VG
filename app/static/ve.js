@@ -66,6 +66,17 @@ async function submit(e) {
   const inputs = VG.veTasks.inputs();
   if ((!text && !inputs.length) || submitting) return;
   submitting = true; $("send").disabled = true;
+  // VE = one line for everything (2026-12-16): only video links (+ «с 0:21», «только звук», «1080»…) = a download, VD
+  // takes them and shows its card; links to sources / words about a project stay here.
+  if (!inputs.length && VG.modes.vd?.claims?.(text)) {
+    try {
+      spin(true);
+      const err = await VG.modes.vd.runText(text);
+      spin(false);
+      if (err) setMsg(err, "err"); else { $("text").value = ""; autosize(); setMsg(""); }
+    } finally { submitting = false; $("send").disabled = false; }
+    return;
+  }
   try {
     spin(true);
     const r = await api("/api/submit", { text, inputs });
@@ -485,6 +496,7 @@ function renderHistory(box, items) {
 VG.modes.ve = {
   init, onKey, renderHistory, openSettings, fillSettings, refresh, layout,
   ibarRefresh: () => ibarUpd(),
+  prefill(s) { const t = $("text"); t.value = s || ""; autosize(); setTimeout(() => { t.focus(); t.select(); }, 140); },
   onDrop(paths) { VG.veTasks.addInputs(paths); setMsg("Теперь напиши, что сделать: «синхронизируй», «нарежь на 3 части», «прогони через Topaz»…", "soft"); },
   onShow() { setTimeout(() => $("text").focus(), 120); refresh(); schedule(); },
   onDrawer: refresh,

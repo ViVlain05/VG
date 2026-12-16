@@ -10,7 +10,43 @@ let ibarUpd = () => {};
 const SITE = { Youtube: "YouTube", YoutubeTab: "YouTube", TikTok: "TikTok", Instagram: "Instagram", Pinterest: "Pinterest", Vimeo: "Vimeo", Twitter: "X" };
 
 function setBusy(b) { busy = b; $("sendBtn").disabled = b; $("sendBtn").innerHTML = b ? '<div class="spin"></div>' : ARROW; }
+/* VE is the input line when it's on (body.vd-merged): VD shows only the video card / batch, «Новая ссылка» goes back to VE */
+const merged = () => document.body.classList.contains("vd-merged");
+const VIDEO_HOST = /(^|\.)(youtube\.com|youtu\.be|instagram\.com|tiktok\.com|pinterest\.[a-z.]+|pin\.it|vimeo\.com|x\.com|twitter\.com|vk\.com|vkvideo\.ru|vk\.ru|rutube\.ru|reddit\.com|redd\.it|facebook\.com|fb\.watch|dzen\.ru|ok\.ru|twitch\.tv|dailymotion\.com|threads\.net|threads\.com|bilibili\.com|likee\.video|soundcloud\.com)$/i;
+const VE_WORDS = /(проект|исходник|подкаст|монтаж|смонтир|нарез|нареж|синхрон|папк|склей|свед|topaz|топаз)/i;
+function claims(text) {
+  const urls = String(text || "").match(/https?:\/\/[^\s,;]+/g) || [];
+  if (!urls.length || VE_WORDS.test(text.replace(/https?:\/\/[^\s,;]+/g, " "))) return false;
+  return urls.every(u => { try { return VIDEO_HOST.test(new URL(u).hostname); } catch { return false; } });
+}
+function resetCard() {
+  clearInterval(pollTimer); jobId = null; token = null; cur = null; seg = null; batch = null;
+  const v = tv(); v.pause(); if (v.dataset.src) { v.removeAttribute("src"); v.dataset.src = ""; v.load(); }
+  $("video").classList.add("hidden"); $("video").classList.remove("show", "dl"); $("batch").classList.add("hidden");
+}
+async function runText(text) {               // VE's line: '' = the card is on screen, otherwise the error for VE to show
+  if (busy) return "Ещё ищу прошлую ссылку";
+  busy = true;
+  try {
+    const sp = await api("/api/split", { text });
+    if (!sp.links.length) return "Не вижу ссылки — вставь ссылку на видео";
+    if (sp.links.length > 1) { resetCard(); VG.switchMode("vd"); runBatch(sp); return ""; }
+    const data = await api("/api/info", { url: sp.links[0] });
+    if (!data.ok) return data.error || "Не получилось";
+    resetCard(); VG.switchMode("vd");
+    token = data.token; renderVideo(data);
+    if (sp.task) await applyTask(sp.task);
+    return "";
+  } catch (err) { return "Ошибка: " + err; }
+  finally { busy = false; }
+}
 function showSearch(prefill) {
+  if (merged()) {
+    resetCard();
+    if (VG.mode === "vd") VG.switchMode("ve");
+    if (prefill) VG.modes.ve?.prefill?.(prefill);
+    return;
+  }
   clearInterval(pollTimer); jobId = null; token = null; cur = null; seg = null; batch = null;
   const v = tv(); v.pause(); if (v.dataset.src) { v.removeAttribute("src"); v.dataset.src = ""; v.load(); }
   $("video").classList.remove("show");
@@ -448,6 +484,7 @@ async function bDownload(B, it, key) {
   if (VG.drawerOpen() && VG.mode === "vd") VG.refreshHistory();
 }
 function reuse(url) {
+  if (merged()) { runText(url).then(err => err && toast(err)); return; }
   if (VG.mode !== "vd") VG.switchMode("vd");
   if (!$("search").classList.contains("hidden")) { $("url").value = url; ibarUpd(); submit(); return; }
   showSearch(url); setTimeout(submit, 260);
@@ -571,6 +608,7 @@ VG.modes.vd = {
   onShow() { if (!$("search").classList.contains("hidden")) setTimeout(() => $("url").focus(), 120); },
   onDrawer: refreshFoot,
   useUrl(url) { reuse(url); },
-  applyTask,
+  applyTask, claims, runText,
+  hasCard: () => !$("video").classList.contains("hidden") || !$("batch").classList.contains("hidden"),
 };
 })();

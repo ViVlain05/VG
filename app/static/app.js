@@ -1,13 +1,18 @@
 /* VG shell: two hover-group buttons — AI (CC / LAI / …) and tools (VD / VE / GM / VS) with a spring pill, view transitions,
    per-mode history drawer, settings gear, toast, drop routing. */
 (() => {
-const ORDER = ["cc", "img", "vd", "ve", "tr", "vc", "gm", "vs"];           // left → right, used for the slide direction
-const KEYS = { "1": "vd", "2": "ve", "3": "gm", "4": "vs", "5": "cc", "6": "vc", "7": "tr" };
+/* Top bar (Dima, 2026-12-16): AI │ VE · AD · PH · TR. VE = monitoring + downloads in one line (VD is its result screen),
+   AD = audio tools, PH = photo tools, TR alone. Hovering AD / PH lists their tools by full name. */
+const SECT = { ve: ["ve", "vd"], ad: ["gm", "vc", "snd", "vs"], ph: ["up", "img"], tr: ["tr"] };
+const FULL = { gm: "Transcribe", vc: "Voice Cleaner", snd: "Generation", vs: "VoiceSwap", up: "Upscale", img: "Generation" };
+const ORDER = ["cc", "ve", "vd", "gm", "vc", "snd", "vs", "up", "img", "tr"]
+  .filter(k => document.getElementById("view-" + k));                        // left → right, used for the slide direction
+const KEYS = { "1": "ve", "2": "ve", "3": "gm", "4": "vs", "5": "cc", "6": "vc", "7": "tr", "8": "snd", "9": "img" };
 const KEEP = { vd: "Ссылки и превью хранятся 3 месяца, даже если файл удалён", gm: "Текст и SRT хранятся 3 месяца", vs: "Хранится неделю · сами файлы не копируются",
   ve: "Только пути к папкам проектов · удалишь папку — пропадёт и отсюда", vc: "Очищенные файлы VC · сами файлы остаются на месте" };
 const NAMES = { vs: "VS", vd: "VD", gm: "GM", ve: "VE", vc: "VC", cc: "CC", img: "IMG", tr: "TR" };
 const SUB = { vd: "загрузка", gm: "GM · расшифровка", vs: "VS · перевод" };
-const tabOf = (m) => (m === "cc" || m === "img" ? "ai" : "tools");   // AI = CC · LAI · IMG     // two top-bar buttons: AI (CC/LAI/…) and tools (VD/VE/GM/VS)
+const tabOf = (m) => (m === "cc" ? "ai" : Object.keys(SECT).find(s => SECT[s].includes(m)) || "ve");
 const $ = (id) => document.getElementById(id);
 const DEF_MODES = { cc: true, img: true, vd: true, ve: true, vc: false, gm: true, vs: true, tr: true };
 const MMETA = {
@@ -90,17 +95,31 @@ function movePill(instant) {
   if (instant) { px = tx; pv = 0; pw = tw; wv = 0; pill.style.width = pw + "px"; pill.style.transform = `translateX(${px}px)`; return; }
   if (!raf) raf = requestAnimationFrame(pillStep);
 }
+/* the tools of a section that exist here and are on, in the user's order (Settings → Персонализация) */
+VG.sectTools = (s) => SECT[s].filter(k => ORDER.includes(k) && VG.prefs.on(k))
+  .sort((a, b) => VG.prefs.rank(s, a) - VG.prefs.rank(s, b));
+const secCur = {};                         // the tool each section opens: the last one used (kept across starts)
+try { Object.assign(secCur, JSON.parse(localStorage.getItem("vg.secCur") || "{}")); } catch {}
+function secTarget(s) {
+  const list = VG.sectTools(s);
+  if (s === "ve")                          // back to the download card if one is open, else VE's line
+    return list.includes("ve") && !(secCur.ve === "vd" && VG.modes.vd?.hasCard?.()) ? "ve" : list[list.includes("vd") ? list.indexOf("vd") : 0];
+  return list.includes(secCur[s]) ? secCur[s] : list[0];
+}
 function syncTabs() {
-  const m = VG.mode;
-  if (TOOLS.includes(m) && VG.prefs.on(m)) toolsCur = m;
-  if (!VG.prefs.on(toolsCur)) toolsCur = VG.toolsOrdered()[0] || toolsCur;
-  const aiOn = VG.prefs.on("cc") || VG.prefs.on("img");
-  const toolsOn = TOOLS.some(k => VG.prefs.on(k));
-  $("aiTab").classList.toggle("hidden", !aiOn);
-  $("toolsTab").classList.toggle("hidden", !toolsOn);
-  document.querySelectorAll(".modes .m").forEach(b => b.classList.toggle("on", b.dataset.tab === tabOf(m)));
-  $("toolsLabel").textContent = NAMES[toolsCur] || "VD";
-  $("toolsTab").dataset.mode = toolsCur;
+  const m = VG.mode, s = tabOf(m);
+  if (s !== "ai" && secCur[s] !== m) {
+    secCur[s] = m;
+    try { localStorage.setItem("vg.secCur", JSON.stringify(secCur)); } catch {}
+  }
+  $("aiTab").classList.toggle("hidden", !VG.prefs.on("cc"));
+  let any = false;
+  for (const k of Object.keys(SECT)) {
+    const b = $(k + "Tab"), t = secTarget(k);
+    b.classList.toggle("hidden", !t); if (t) { b.dataset.mode = t; any = true; }
+  }
+  $("modesSep").classList.toggle("hidden", !any || !VG.prefs.on("cc"));
+  document.querySelectorAll(".modes .m").forEach(b => b.classList.toggle("on", b.dataset.tab === s));
   Object.values(GROUPS).forEach(g => g.sub.classList.contains("open") && g.render());
   ORDER.forEach(k => document.body.classList.toggle("mode-" + k, k === m));   // CC: orange accents
 }
@@ -112,7 +131,12 @@ const GROUPS = {};
 VG.group = function (name, g) {           // g: {tab, sub, items() -> [{k, b, small, title, on, off, busy}], pick(k)}
   GROUPS[name] = g;
   let t = 0;
-  const place = () => { g.sub.style.left = g.tab.offsetLeft + "px"; g.sub.style.width = g.tab.offsetWidth + "px"; };
+  const place = () => {
+    if (!g.sub.classList.contains("names")) { g.sub.style.left = g.tab.offsetLeft + "px"; g.sub.style.width = g.tab.offsetWidth + "px"; return; }
+    // full-name menus: as wide as the words, centred under their button (never past the bar's left edge)
+    g.sub.style.minWidth = g.tab.offsetWidth + "px";
+    g.sub.style.left = Math.max(4, g.tab.offsetLeft + g.tab.offsetWidth / 2 - g.sub.offsetWidth / 2) + "px";
+  };
   g.render = () => {
     g.sub.innerHTML = g.items().map(i =>
       `<button class="sm${i.on ? " on" : ""}${i.off ? " off" : ""}${i.busy ? " busy" : ""}" data-k="${i.k}" role="menuitem" title="${VG.esc(i.title || "")}"><b>${VG.esc(i.b)}</b>${i.small ? `<small>${VG.esc(i.small)}</small>` : ""}<i class="dot"></i></button>`).join("");
@@ -132,16 +156,12 @@ VG.group = function (name, g) {           // g: {tab, sub, items() -> [{k, b, sm
   });
   window.addEventListener("resize", place);
 };
-const TOOLS = ["vd", "ve", "tr", "vc", "gm", "vs"];
-const TMETA = { vd: ["VD", "Video Downloader — загрузка видео (⌘1)"], ve: ["VE", "Video Editing — монтаж (⌘2)"],
-  vc: ["VC", "Voice Cleaner — чистый голос для подкаста (⌘6)"], tr: ["TR", "Переводчик RU ↔ EN — текст и фото (⌘7)"],
-  gm: ["GM", "GigaAM — расшифровка (⌘3)"], vs: ["VS", "VoiceSwap — перевод голоса (⌘4)"] };
-let toolsCur = "vd";                      // the tools group's mode for this session (the first by priority after a start)
-VG.toolsOrdered = () => TOOLS.filter(k => VG.prefs.on(k)).sort((a, b) => VG.prefs.rank("tools", a) - VG.prefs.rank("tools", b));
+const TIPS = { gm: "Расшифровка речи — текст и SRT (⌘3)", vc: "Чистый голос для подкаста (⌘6)", snd: "Звуки и музыка (⌘8)",
+  vs: "Перевод голоса RU ↔ EN (⌘4)", up: "Увеличение фото", img: "Генерация картинок (⌘9)" };
 let busyNow = {};
-VG.group("tools", {
-  tab: $("toolsTab"), sub: $("toolsub"),
-  items: () => VG.toolsOrdered().map(k => ({ k, b: TMETA[k][0], title: TMETA[k][1], on: k === toolsCur, busy: !!busyNow[k] })),
+for (const s of ["ad", "ph"]) VG.group(s, {
+  tab: $(s + "Tab"), sub: $(s + "sub"),
+  items: () => VG.sectTools(s).map(k => ({ k, b: FULL[k], title: TIPS[k], on: k === VG.mode, busy: !!busyNow[k] })),
   pick: (k) => VG.switchMode(k),
 });
 
@@ -180,6 +200,7 @@ VG.switchMode = function (m) {
 document.querySelectorAll(".modes .m").forEach(b => b.addEventListener("click", () => {
   Object.values(GROUPS).forEach(g => g.tab === b && g.close());
   if (b.id === "aiTab" && VG.modes.cc?.tabClick) return VG.modes.cc.tabClick();
+  if (b.id === "veTab" && VG.mode === "vd" && VG.prefs.on("ve")) return VG.switchMode("ve");   // VE again = its line
   VG.switchMode(b.dataset.mode);
 }));
 window.addEventListener("resize", () => movePill(true));
@@ -217,11 +238,10 @@ $("clearHist").onclick = async () => {
 async function activity() {
   try {
     const a = await VG.api("/api/activity");
-    $("toolsTab").classList.toggle("busy", !!(a.vd || a.ve || a.vc || a.gm || a.vs || a.tr));
-    $("aiTab").classList.toggle("busy", !!(a.cc || a.img));
-    document.querySelectorAll("#aisub .sm[data-k='img']").forEach(b => b.classList.toggle("busy", !!a.img));
+    for (const s of Object.keys(SECT)) $(s + "Tab").classList.toggle("busy", SECT[s].some(k => !!a[k]));
+    $("aiTab").classList.toggle("busy", !!a.cc);
     busyNow = a;
-    document.querySelectorAll("#toolsub .sm").forEach(b => b.classList.toggle("busy", !!a[b.dataset.k]));
+    document.querySelectorAll("#adsub .sm, #phsub .sm").forEach(b => b.classList.toggle("busy", !!a[b.dataset.k]));
   } catch {}
 }
 
@@ -322,6 +342,9 @@ document.addEventListener("drop", e => {
 
 /* ---------- keys ---------- */
 document.addEventListener("keydown", (e) => {
+  // Esc never leaves macOS full screen (Dima, 2026-12-16): an Esc the page doesn't take goes up to the window as
+  // cancelOperation: and AppKit exits full screen. Marking it handled keeps it inside VG; our own Esc handlers still run.
+  if (e.key === "Escape" && !e.isComposing) e.preventDefault();
   if (e.metaKey && KEYS[e.key]) { e.preventDefault(); if (VG.prefs.on(KEYS[e.key])) VG.switchMode(KEYS[e.key]); return; }
   if (e.metaKey && e.key === ",") { e.preventDefault(); VG.openSettings(); return; }
   if (e.metaKey && !e.altKey && ["=", "+", "-", "_", "0"].includes(e.key)) {          // interface scale
@@ -347,8 +370,7 @@ VG.ibar = function (form, field) {
 
 VG.boot = async function () {
   await VG.prefs.load();
-  toolsCur = VG.toolsOrdered()[0] || "vd";                         // the tools button opens the first by priority
-  if (VG.prefs.order.ai[0] === "img" && VG.prefs.on("img")) VG.mode = "img";   // IMG first in the AI priority
+  document.body.classList.toggle("vd-merged", VG.prefs.on("ve"));   // VD has no line of its own: links go into VE's
   if (!VG.prefs.on(VG.mode)) {
     const next = ORDER.find(k => VG.prefs.on(k));
     if (next) VG.mode = next;
@@ -435,6 +457,7 @@ VG.prefs = {
         syncDrawer(true);
       }
     }
+    document.body.classList.toggle("vd-merged", this.on("ve"));
     syncTabs();
     movePill(true);
     Object.values(GROUPS).forEach(g => g.render?.());
@@ -537,7 +560,7 @@ VG.prefs = {
     if (r && r.na) this.na = r.na;
   },
   na: [],                                  // modes this system can't run (Windows: IMG, LAI, VE, VC, VS)
-  order: { ai: ["claude", "lai", "grok", "codex", "img"], tools: ["vd", "ve", "tr", "vc", "gm", "vs"] },
+  order: { ai: ["claude", "lai", "grok", "codex"], ad: ["gm", "vc", "snd", "vs"], ph: ["up", "img"] },
   rank(g, k) { const i = (this.order[g] || []).indexOf(k === "local" ? "lai" : k); return i < 0 ? 99 : i; },
   async onBtn(ev) {
     const k = ev.currentTarget.dataset.k, act = ev.currentTarget.dataset.act;
@@ -673,7 +696,7 @@ VG.ccvpn = {
 /* ---------- jobs queue (button next to the gear): every heavy job, Mac and the home PC ---------- */
 VG.jobs = {
   items: [], open: false, _t: null,
-  MODE: { img: "IMG", vs: "VS" },
+  MODE: { img: "PH", vs: "AD", gm: "AD", vc: "AD", snd: "AD", vd: "VE", ve: "VE", up: "PH" },
   async load() {
     try { const r = await VG.api("/api/jobs"); this.items = r.items || []; this.pc = r.pc || {}; this.free = r.free || {}; this.badge(r); VG.ccvpn.update(this.pc); if (this.open) this.render(); }
     catch {}
@@ -732,7 +755,7 @@ VG.jobs = {
     const list = $("jobs-list"), esc = VG.esc;
     const active = this.items.filter(i => ["running", "waiting", "queued"].includes(i.state));
     const done = this.items.filter(i => !["running", "waiting", "queued"].includes(i.state));
-    if (!this.items.length) { list.innerHTML = `<div class="jobs-empty">Сейчас ничего не считается.<br>Генерации IMG и VoiceSwap появятся здесь — и на Mac, и на компе.</div>`; return; }
+    if (!this.items.length) { list.innerHTML = `<div class="jobs-empty">Сейчас ничего не идёт.<br>Здесь появляются все задачи VG: загрузки и проекты VE, расшифровка, чистка голоса, VoiceSwap, картинки — и на Mac, и на компе.</div>`; return; }
     const row = (i) => {
       const lane = (w) => `<button data-a="where" data-w="${w}" class="${i.where === w ? "on" : ""}"${i.can_where && i.where !== w ? "" : " disabled"}>${w === "mac" ? "Mac" : "Комп"}</button>`;
       const st = i.state === "queued" ? (i.status_text && i.status_text !== "В очереди" ? i.status_text : "В очереди" + (i.pos ? ` · ${i.pos + 1}-я` : ""))
@@ -1147,17 +1170,15 @@ $("set-tabs").addEventListener("click", e => { const b = e.target.closest("butto
 
 /* ---------- Персонализация: the two top groups drawn like the top bar; drag a pill to change the priority ---------- */
 VG.order = {
-  NAME: { claude: "CC", lai: "LAI", grok: "GROK", codex: "Codex", img: "IMG", vd: "VD", ve: "VE", vc: "VC", gm: "GM", vs: "VS", tr: "TR" },
-  TIP: { claude: "Claude Code", lai: "локальный ИИ", grok: "Grok", codex: "Codex (GPT)", img: "картинки", vd: "загрузка видео",
-         ve: "монтаж", vc: "чистый звук", gm: "речь в текст", vs: "перевод голоса", tr: "переводчик" },
+  NAME: { claude: "CC", lai: "LAI", grok: "GROK", codex: "Codex", ...FULL },
+  TIP: { claude: "Claude Code", lai: "локальный ИИ", grok: "Grok", codex: "Codex (GPT)", ...TIPS },
   on(g, k) {
     const P = VG.prefs, E = P.engines || {};
-    if (g === "tools") return P.on(k);
-    if (k === "img") return P.on("img");
+    if (g !== "ai") return ORDER.includes(k) && P.on(k);
     return P.on("cc") && E[k] !== false;
   },
   render() {
-    for (const [g, id] of [["ai", "set-orderAi"], ["tools", "set-orderTools"]]) {
+    for (const [g, id] of [["ai", "set-orderAi"], ["ad", "set-orderAd"], ["ph", "set-orderPh"]]) {
       const box = $(id); if (!box) continue;
       const list = (VG.prefs.order[g] || []).filter(k => this.on(g, k));
       box.innerHTML = list.map((k, i) => `<button class="sop${i === 0 ? " first" : ""}" data-k="${k}" title="${VG.esc(this.TIP[k] || k)}">
@@ -1211,7 +1232,6 @@ VG.order = {
     if (!r || r.ok === false) { VG.toast((r && r.error) || "Не сохранилось"); return; }
     VG.prefs.take(r);
     setTimeout(() => this.render(), 400);           // labels («по умолчанию», numbers) after the settle animation
-    if (g === "tools") { const f = VG.toolsOrdered()[0]; if (f) toolsCur = TOOLS.includes(VG.mode) ? VG.mode : f; }
     syncTabs();
     Object.values(GROUPS).forEach(gr => gr.render?.());
     if (g === "ai") VG.ccDefault?.();

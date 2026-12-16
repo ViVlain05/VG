@@ -105,7 +105,9 @@ def load() -> dict:
 
 # Priority of the two top groups (Dima, 2026-12-06): the user drags them in Settings → Персонализация; the first one
 # that is on is the default (the AI a new chat starts with, the tool the tools button opens), menus follow this order.
-ORDER_DEF = {"ai": ["claude", "lai", "grok", "codex", "img"], "tools": ["vd", "ve", "tr", "vc", "gm", "vs"]}
+# 2026-12-16: the bar is AI │ VE · AD · PH · TR; AD (audio) and PH (photo) each have their own order, IMG moved to PH.
+ORDER_DEF = {"ai": ["claude", "lai", "grok", "codex"], "ad": ["gm", "vc", "snd", "vs"], "ph": ["up", "img"],
+             "tools": ["vd", "ve", "tr", "vc", "gm", "vs"]}
 
 
 def _order_from(raw) -> dict:

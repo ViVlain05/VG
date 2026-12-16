@@ -336,7 +336,7 @@ function renderOpts() {
   $("folderName").textContent = p ? p.name : short(cwd) === "~" || (!c && st.hub) ? "Без проекта" : base(cwd) || "Папка";
   $("folder").title = "Где работает сессия: " + short(cwd) + (c ? " (папку чата не поменять)" : "");
   const ek = engineOf(c), loc = ek === "local", gk = !!CLI_UI[ek];
-  if (VG.mode !== "img") document.getElementById("aiLabel").textContent = ENG_TAB[ek] || "CC";
+  document.getElementById("aiLabel").textContent = ENG_TAB[ek] || "CC";
   $("logoName").textContent = loc ? "Local AI" : gk ? CLI_UI[ek].name : "Claude Code";
   $("effort").classList.toggle("hidden", gk);
   if (gk) {
@@ -442,7 +442,7 @@ function engineItems() {          // fixed order, all installed engines, the cur
   const now = engineOf(cur && chatOf(cur));
   return (S.engines || [{ key: "claude", tab: "CC", title: "Claude Code", ready: true }])
     .filter(e => e.ready || e.runtime || e.soon || e.connect)
-    .filter(e => e.key === "img" ? VG.prefs.on("img") : VG.prefs.on("cc"))
+    .filter(e => e.key !== "img" && VG.prefs.on("cc"))            // IMG lives in PH now (2026-12-16)
     .sort((a, b) => VG.prefs.rank("ai", a.key) - VG.prefs.rank("ai", b.key))    // Settings → Персонализация
     .map(e => e.soon ? { k: e.key, b: e.tab, on: false, small: "по коду", title: e.title } :
       e.connect ? { k: e.key, b: e.tab, on: VG.mode === "cc" && e.key === now, small: e.installing ? "ставится…" : "подключить",
@@ -564,9 +564,8 @@ function cliModelMenu(k) {
 }
 const grokConnect = (force) => cliConnect("grok", force);
 function tabClick() {
-  if (VG.mode === "cc" || VG.mode === "img") return;
+  if (VG.mode === "cc") return;
   if (VG.prefs.on("cc")) VG.switchMode("cc");
-  else if (VG.prefs.on("img")) VG.switchMode("img");
 }
 function localModelMenu() {
   const c = cur && chatOf(cur), curV = (c && c.model) || S.settings.local_model;
