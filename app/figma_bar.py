@@ -1,0 +1,342 @@
+"""✦ over the Figma window (Dima, 2026-12-23): a square star beside Figma's toolbar and the same bar as on VG's board — no window
+frame, as if they were a part of Figma.
+
+Figma draws a title bar with a cross on every plugin window and has no way to turn it off, but a plugin may run with its
+window hidden. So the plugin (app/static/figma) stays invisible and only reads / draws in the file, and what the user sees is
+two borderless, see-through panels of VG that follow Figma's window (its place comes from the window list; no permission is
+needed for that). They show only while Figma is in front and the plugin runs in the file on screen. A click on them doesn't
+take Figma out of front (non-activating panels).
+
+macOS only. Elsewhere, or if the panels can't be made, figma.py says overlay = False and the plugin shows its own window."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import threading
+
+from .common import log
+
+BUNDLES = {"com.figma.Desktop", "com.figma.DesktopBeta"}
+M = 16                                     # see-through margin around the pills: room for their shadows
+BAR_W = 640 + 2 * M
+STAR = 48 + 2 * M
+HOME = {"bar": (-BAR_W / 2, 76 - M), "star": (-330 - M, 12 - M)}     # left edge from the window's centre, bottom from its bottom
+_s: dict = {"ok": None, "open": False, "busy": False, "news": False, "h": 71 - 20 + 2 * M, "rect": None, "fake": None,
+            "agent": {}, "shown": {"star": False, "bar": False}, "timer": None, "moved": 0}
+_p: dict = {}                              # "star" / "bar" -> {"panel", "view"}; plus the handler object (kept alive here)
+_cls: dict = {}
+
+
+def available() -> bool:
+    """Panels can be shown here (made on first use). Any thread."""
+    if sys.platform != "darwin" or os.environ.get("VG_NO_FIGMA_BAR"):
+        return False
+    if _s["ok"] is None:
+        from . import tray
+        if tray._st["window"] is None:     # no Cocoa loop (tests, a bare server)
+            return False
+        ev = threading.Event()
+
+        def go():
+            try:
+                _build()
+                _s["ok"] = True
+            except Exception as e:  # noqa: BLE001
+                _s["ok"] = False
+                log("[figma bar] no panels, the plugin keeps its window:", repr(e))
+            ev.set()
+        _on_main(go)
+        ev.wait(8)
+    return bool(_s["ok"])
+
+
+def _on_main(fn, *a) -> None:
+    from PyObjCTools import AppHelper
+    AppHelper.callAfter(fn, *a)
+
+
+# ------------------------------------------------------------------ Cocoa
+def _classes() -> dict:
+    if _cls:
+        return _cls
+    import objc
+    from AppKit import NSApplication, NSObject, NSPanel
+
+    class VGFigmaPanel(NSPanel):
+        def canBecomeKeyWindow(self):
+            return True
+
+        def performKeyEquivalent_(self, ev):
+            # Figma is the active app, so the Edit menu that serves ⌘C / ⌘V is not ours: do it here
+            if ev.modifierFlags() & (1 << 20):
+                k = str(ev.charactersIgnoringModifiers() or "").lower()
+                act = {"c": "copy:", "v": "paste:", "x": "cut:", "a": "selectAll:", "z": "undo:"}.get(k)
+                if act and self.firstResponder() is not None:
+                    return bool(NSApplication.sharedApplication().sendAction_to_from_(act, None, self))
+            return objc.super(VGFigmaPanel, self).performKeyEquivalent_(ev)
+
+    class VGFigmaHost(NSObject):
+        def userContentController_didReceiveScriptMessage_(self, _c, msg):
+            try:
+                b = json.loads(str(msg.body()))
+                which = "star" if msg.webView() == _p["star"]["view"] else "bar"
+                _message(which, b)
+            except Exception as e:  # noqa: BLE001
+                log("[figma bar] message:", repr(e))
+
+        def tick_(self, _t):
+            try:
+                _tick()
+            except Exception as e:  # noqa: BLE001
+                log("[figma bar] tick:", repr(e))
+
+        def off_(self, _s2):
+            from . import figma
+            threading.Thread(target=figma.quit_plugin, daemon=True).start()
+    _cls.update(panel=VGFigmaPanel, host=VGFigmaHost)
+    return _cls
+
+
+def _build() -> None:
+    import AppKit
+    import Foundation
+    import WebKit
+    from . import figma
+    c = _classes()
+    host = _p["host"] = c["host"].alloc().init()
+    for name, w, h in (("bar", BAR_W, _s["h"]), ("star", STAR, STAR)):
+        cfg = WebKit.WKWebViewConfiguration.alloc().init()
+        cfg.setWebsiteDataStore_(WebKit.WKWebsiteDataStore.nonPersistentDataStore())
+        cfg.userContentController().addScriptMessageHandler_name_(host, "vg")
+        v = WebKit.WKWebView.alloc().initWithFrame_configuration_(AppKit.NSMakeRect(0, 0, w, h), cfg)
+        v.setValue_forKey_(False, "drawsBackground")
+        v.setAutoresizingMask_(18)                                      # follows the panel's size
+        p = c["panel"].alloc().initWithContentRect_styleMask_backing_defer_(
+            AppKit.NSMakeRect(-5000, -5000, w, h), 1 << 7, 2, False)    # borderless + NSWindowStyleMaskNonactivatingPanel
+        p.setOpaque_(False)
+        p.setBackgroundColor_(AppKit.NSColor.clearColor())
+        p.setHasShadow_(False)                                          # the page draws its own
+        p.setLevel_(3)                                                  # floating
+        p.setHidesOnDeactivate_(False)                                  # VG itself is never the active app here
+        p.setReleasedWhenClosed_(False)
+        p.setCollectionBehavior_((1 << 0) | (1 << 8) | (1 << 6))        # every space, over a full-screen Figma, not in ⌘`
+        p.setContentView_(v)
+        _p[name] = {"panel": p, "view": v}
+        v.loadHTMLString_baseURL_(figma.bar_html(name), Foundation.NSURL.URLWithString_(f"http://localhost:{figma.PORT}/"))
+    log("[figma bar] panels ready")
+
+
+def _js(name: str, code: str) -> None:
+    v = (_p.get(name) or {}).get("view")
+    if v is not None:
+        v.evaluateJavaScript_completionHandler_(code, None)
+
+
+# ------------------------------------------------------------------ where Figma's window is
+def _figma_rect():
+    """(x, y, w, h) of the front Figma window, in Cocoa coordinates; None = Figma is not in front."""
+    if _s["fake"]:
+        return _s["fake"]
+    from AppKit import NSScreen, NSWorkspace
+    from Quartz import CGWindowListCopyWindowInfo
+    a = NSWorkspace.sharedWorkspace().frontmostApplication()
+    if a is None or str(a.bundleIdentifier() or "") not in BUNDLES:
+        return None
+    pid = a.processIdentifier()
+    for w in CGWindowListCopyWindowInfo(1 | 16, 0) or []:               # on screen, front to back, no desktop
+        if w.get("kCGWindowOwnerPID") != pid or w.get("kCGWindowLayer") != 0:
+            continue
+        b = w["kCGWindowBounds"]
+        if b["Width"] < 600 or b["Height"] < 400:                       # Figma's own small windows
+            continue
+        top = NSScreen.screens()[0].frame().size.height
+        return (b["X"], top - b["Y"] - b["Height"], b["Width"], b["Height"])
+    return None
+
+
+def _spot(name: str, r, h: float) -> tuple[float, float]:
+    from . import figma
+    dx, dy = (figma.conf().get("at") or {}).get(name) or HOME[name]
+    w = BAR_W if name == "bar" else STAR
+    x = max(r[0] - M + 6, min(r[0] + r[2] - w + M - 6, r[0] + r[2] / 2 + dx))
+    y = max(r[1] - M + 6, min(r[1] + r[3] - h, r[1] + dy))
+    return round(x), round(y)
+
+
+def _place(name: str, r) -> None:
+    import AppKit
+    h = _s["h"] if name == "bar" else STAR
+    x, y = _spot(name, r, h)
+    p = _p[name]["panel"]
+    f, w = p.frame(), BAR_W if name == "bar" else STAR
+    if (f.origin.x, f.origin.y, f.size.width, f.size.height) != (x, y, w, h):
+        p.setFrame_display_(AppKit.NSMakeRect(x, y, w, h), True)
+
+
+def _show(name: str, on: bool, key: bool = False) -> None:
+    if on == _s["shown"][name] and not key:
+        return
+    p = _p[name]["panel"]
+    _s["shown"][name] = on
+    if not on:
+        p.orderOut_(None)
+    elif key and not _s["fake"]:
+        p.makeKeyAndOrderFront_(None)
+        p.makeFirstResponder_(_p[name]["view"])
+    else:
+        p.orderFrontRegardless()
+
+
+def _tick() -> None:
+    from . import figma
+    a = figma.agent_now()
+    if a is None and not figma.agents_alive():
+        _timer(False)
+    r = _figma_rect() if a is not None else None
+    if r is None:
+        _show("star", False)
+        _show("bar", False)
+        return
+    if r != _s["rect"]:
+        if not _s["rect"] or r[3] != _s["rect"][3]:
+            _js("bar", f"window.vg && vg.room({int(r[3] - 150)})")
+        _s["rect"] = r
+    if not _s["moved"]:                                                 # not while the user drags one of them
+        _place("star", r)
+        if _s["open"]:
+            _place("bar", r)
+    _show("star", True)
+    _show("bar", _s["open"])
+
+
+def _timer(on: bool) -> None:
+    from Foundation import NSRunLoop, NSRunLoopCommonModes, NSTimer
+    if on and _s["timer"] is None:
+        t = NSTimer.timerWithTimeInterval_target_selector_userInfo_repeats_(0.08, _p["host"], "tick:", None, True)
+        NSRunLoop.mainRunLoop().addTimer_forMode_(t, NSRunLoopCommonModes)
+        _s["timer"] = t
+    elif not on and _s["timer"] is not None:
+        _s["timer"].invalidate()
+        _s["timer"] = None
+
+
+# ------------------------------------------------------------------ from the pages and from figma.py
+def _star() -> None:
+    _js("star", "window.vg && vg.star(" + json.dumps({"on": _s["open"], "busy": _s["busy"], "news": _s["news"]}) + ")")
+
+
+def _tell(which: str) -> None:
+    """What the page must know; again when it says «ready» (the first calls come before it has loaded)."""
+    a = _s["agent"]
+    _js(which, f"window.vg && vg.dark({json.dumps(bool(a.get('dark')))})")
+    if which == "bar":
+        _js("bar", f"window.vg && vg.sel({json.dumps(a.get('sel') or {})})")
+        if _s["rect"]:
+            _js("bar", f"window.vg && vg.room({int(_s['rect'][3] - 150)})")
+    else:
+        _star()
+
+
+def _open(on: bool) -> None:
+    _s["open"] = on
+    if on:
+        _s["news"] = False
+        if _s["rect"]:
+            _place("bar", _s["rect"])
+        _show("bar", True, key=True)
+        _js("bar", "window.vg && vg.shown()")
+    else:
+        _show("bar", False)
+    _star()
+
+
+def _message(which: str, b: dict) -> None:
+    from . import figma
+    t = b.get("type")
+    if t == "ready":
+        _tell(which)
+        if which == "bar" and _s["open"]:
+            _js("bar", "vg.shown()")
+    elif t == "toggle":
+        _open(not _s["open"])
+    elif t == "fold":
+        _open(False)
+    elif t == "size":                                                   # the bottom edge stays, the panel grows upwards
+        _s["h"] = max(60, min(900, int(b.get("h") or 0)))
+        if _s["rect"]:
+            _place("bar", _s["rect"])
+    elif t == "busy":
+        _s["busy"] = bool(b.get("busy"))
+        _star()
+    elif t == "news" and not _s["open"]:
+        _s["news"] = True
+        _star()
+    elif t == "pref":
+        figma.set_conf(pref=b.get("pref") or {})
+    elif t == "drag":
+        p = _p[which]["panel"]
+        f = p.frame()
+        import AppKit
+        if b.get("end"):
+            _s["moved"] = 0
+            r = _s["rect"]
+            if r:
+                figma.set_conf(at={**(figma.conf().get("at") or {}),
+                                   which: [round(f.origin.x - r[0] - r[2] / 2), round(f.origin.y - r[1])]})
+        else:
+            _s["moved"] = 1
+            p.setFrameOrigin_(AppKit.NSMakePoint(f.origin.x + float(b.get("dx") or 0), f.origin.y - float(b.get("dy") or 0)))
+    elif t == "menu":
+        from AppKit import NSEvent, NSMenu, NSMenuItem
+        m = NSMenu.alloc().init()
+        i = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("Выключить VG в этом файле", "off:", "")
+        i.setTarget_(_p["host"])
+        m.addItem_(i)
+        m.popUpMenuPositioningItem_atLocation_inView_(None, NSEvent.mouseLocation(), None)
+
+
+def agent_changed(a: dict, new: bool) -> None:
+    """figma.py: the plugin said something new (what is selected, the theme) or has just been started. Any thread."""
+    def go():
+        _s["agent"] = {"dark": bool(a.get("dark")), "sel": a.get("sel") or {}}
+        _tell("star")
+        _tell("bar")
+        _timer(True)
+        if new:
+            _tick()
+            _open(True)
+    _on_main(go)
+
+
+def debug(cmd: dict) -> dict:
+    """Test hook (only with SUP/.debug): panels at a made-up, off-screen window, and pictures of them."""
+    ev, out = threading.Event(), {}
+
+    def go():
+        import AppKit
+        if "fake" in cmd:
+            _s["fake"] = tuple(cmd["fake"]) if cmd["fake"] else None
+            _s["rect"] = None
+            _timer(True)
+        if cmd.get("js"):
+            _js(cmd.get("view") or "bar", cmd["js"])
+        for n in ("star", "bar"):
+            f = _p[n]["panel"].frame()
+            out[n] = {"frame": [f.origin.x, f.origin.y, f.size.width, f.size.height], "shown": _s["shown"][n],
+                      "visible": bool(_p[n]["panel"].isVisible())}
+        out.update(open=_s["open"], timer=_s["timer"] is not None)
+        if not cmd.get("shot"):
+            ev.set()
+            return
+
+        def got(img, err):
+            if img is not None:
+                rep = AppKit.NSBitmapImageRep.imageRepWithData_(img.TIFFRepresentation())
+                rep.representationUsingType_properties_(4, {}).writeToFile_atomically_(cmd["shot"], True)
+            out["shot"] = str(err) if err else "ok"
+            ev.set()
+        _p[cmd.get("view") or "bar"]["view"].takeSnapshotWithConfiguration_completionHandler_(None, got)
+    _on_main(go)
+    ev.wait(8)
+    return out

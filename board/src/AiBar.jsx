@@ -52,6 +52,26 @@ function ModelPick({ engines, eng, model, effort, onPick }) {
   )
 }
 
+/* How high this font's letters sit in their line, in em: «TT Commons» has a tall ascent and looks lifted next to icons, the
+   system font doesn't. Texts of the bar go down by it (board.css --n). The same in app/static/figma/ui.html. */
+let nudge = null
+function textNudge() {
+  if (nudge) return nudge
+  const f = getComputedStyle(document.querySelector(".vgb") || document.body).fontFamily
+  const c = document.createElement("canvas").getContext("2d")
+  c.font = "550 100px " + f
+  const d = document.createElement("div"), i = document.createElement("i")
+  d.style.cssText = `position:absolute;visibility:hidden;font:550 100px/200px ${f}`
+  i.style.cssText = "display:inline-block;width:1px;height:0"
+  d.append("H", i)
+  document.body.append(d)
+  const a = d.getBoundingClientRect(), k = a.height / 200 || 1             // k: VG's interface scale
+  const base = (i.getBoundingClientRect().bottom - a.top) / k
+  d.remove()
+  const n = (100 - (base - c.measureText("H").actualBoundingBoxAscent / 2)) / 100
+  return (nudge = Math.max(-0.15, Math.min(0.2, n || 0)).toFixed(3) + "em")
+}
+
 export function AiBar({ boardId, onClose }) {
   const editor = useEditor()
   const [engines, setEngines] = useState(null)
@@ -139,7 +159,7 @@ export function AiBar({ boardId, onClose }) {
   }
 
   return (
-    <div className="vgai" onPointerDown={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
+    <div className="vgai" style={{ "--n": textNudge() }} onPointerDown={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
       {(msgs.length > 0 || busy) && (
         <div className="vgai-log" ref={list}>
           <button className="vgai-new" title="Новый разговор" onClick={() => { setChat(null); setMsgs([]) }}>Новый чат</button>

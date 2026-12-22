@@ -30,7 +30,7 @@ C = app.test_client()
 
 def test_store_and_projects():
     s = C.get("/cc/api/state").get_json()
-    assert s["ok"] and s["projects"][0]["name"] == "Монтаж" and s["settings"]["model"] == "claude-sonnet-5-5"
+    assert s["ok"] and s["projects"][0]["name"] == "Монтаж" and s["settings"]["model"] == cc.DEFAULT_MODEL
     assert s["settings"]["root"] == str(Path(HOME) / "Монтаж")
     r = C.post("/cc/api/project", json={"name": "Максим", "parent": "p_montage"}).get_json()
     assert r["ok"] and Path(r["project"]["path"]) == Path(HOME) / "Монтаж" / "Максим" and Path(r["project"]["path"]).is_dir()
@@ -97,7 +97,7 @@ def test_effort_levels():
     """5 levels × Ultra on/off = 10 combos. Level -> CLAUDE_CODE_EFFORT_LEVEL (highest precedence) always;
     --effort <level> when Ultra is off, --effort ultracode when it is on (ultracode stays on at the env level)."""
     cli = {"low": "low", "medium": "medium", "high": "high", "extra": "xhigh", "max": "max"}
-    assert tuple(cli) == cc.EFFORTS and cc.MODELS == ("claude-sonnet-5-5", "claude-opus-5-5", "claude-opus-4-8", "claude-opus-4-6", "claude-fable-5-2") \
+    assert tuple(cli) == cc.EFFORTS and cc.MODELS == ("claude-sonnet-5-6", "claude-sonnet-5-5", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-4-8", "claude-opus-4-6", "claude-fable-5-2") \
         and not any("haiku" in m for m in cc.MODELS)
     assert cc.build_command({"model": "claude-fable-5-2"})[0][cc.build_command({"model": "x"})[0].index("--model") + 1] == "claude-fable-5-2"
     n = 0
@@ -106,7 +106,7 @@ def test_effort_levels():
             cmd, e = cc.build_command({"model": "sonnet", "effort": lvl, "ultra": ultra, "session_id": None})
             flag = "ultracode" if ultra else real
             assert cmd[cmd.index("--effort") + 1] == flag and e == {"CLAUDE_CODE_EFFORT_LEVEL": real}, (lvl, ultra)
-            assert cmd.count("--effort") == 1 and cmd[cmd.index("--model") + 1] == "claude-sonnet-5-5" and "--resume" not in cmd
+            assert cmd.count("--effort") == 1 and cmd[cmd.index("--model") + 1] == cc.DEFAULT_MODEL and "--resume" not in cmd
             assert cmd[cmd.index("--append-system-prompt") + 1] == cc.ACTIVE_FORM_HINT
             assert cmd[cmd.index("--permission-mode") + 1] == "bypassPermissions" == cc.PERMISSION_MODE
             bat = cc.run_cmd_script({"model": "opus", "effort": lvl, "ultra": ultra, "session_id": "s-1"}, r"C:\x\claude.exe",
@@ -115,7 +115,7 @@ def test_effort_levels():
             assert bat.index("set CLAUDE_CODE") < bat.index("claude.exe") and "--permission-mode bypassPermissions" in bat
             n += 1
     assert n == 10
-    assert cc.build_command({"model": "haiku", "effort": "bogus"})[0][cc.build_command({"model": "haiku"})[0].index("--model") + 1] == "claude-sonnet-5-5"
+    assert cc.build_command({"model": "haiku", "effort": "bogus"})[0][cc.build_command({"model": "haiku"})[0].index("--model") + 1] == cc.DEFAULT_MODEL
     assert cc.effort_args("bogus") == (["--effort", "high"], {"CLAUDE_CODE_EFFORT_LEVEL": "high"})
     # the startup check: feed it `claude --help` / `--version`
     hlp = ("  --effort <level>   Effort level for the current session (low, medium, high, xhigh, max, ultracode)\n"
@@ -146,7 +146,7 @@ def test_effort_levels():
     C.post("/cc/api/settings", json={"effort": "high", "ultra": False})
     assert not C.post("/cc/api/settings", json={"model": "haiku"}).get_json()["settings"]["model"] == "haiku"
     s = cc.load(); s["settings"]["model"] = "haiku"; cc.save(s)
-    assert cc.load()["settings"]["model"] == "claude-sonnet-5-5"
+    assert cc.load()["settings"]["model"] == cc.DEFAULT_MODEL
     s = cc.load(); s["settings"]["model"] = "opus"; s["chats"][0]["model"] = "claude-opus-4-7"; cc.save(s)   # old ids keep the pick
     assert cc.load()["settings"]["model"] == "claude-opus-5-5" and cc.load()["chats"][0]["model"] == "claude-opus-4-8"
     C.post(f"/cc/api/chat/{ch['id']}/delete")

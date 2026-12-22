@@ -1,86 +1,183 @@
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
+<script>/*__VG_BOOT__*/ if (window.VGBAR) document.documentElement.classList.add("ov", VGBAR.view);</script>
 <style>
-:root { --bg:var(--figma-color-bg,#1e1e1e); --bg2:var(--figma-color-bg-secondary,#2a2a2a); --tx:var(--figma-color-text,#f2f2f2); --mut:var(--figma-color-text-secondary,#9a9a9a); --bd:var(--figma-color-border,#3a3a3a); --err:var(--figma-color-text-danger,#ff7b72); }
+/* the look of ✦ on VG's board (board/src/board.css): white pills, soft shadows; the dark set follows Figma's theme */
+:root { --canvas:#f2f2f2; --pill:#fff; --ink:#1d1d1f; --ink2:#6b6b70; --hov:#f1f1f3; --onb:#eef0ff; --ont:#2b3cf0; --line:#ececef; --go:#1d1d1f; --goi:#fff; --errb:#fde2e2; --err:#b42318;
+  --shadow:0 1px 2px rgba(0,0,0,.06), 0 4px 14px rgba(0,0,0,.08); }
+html.figma-dark { --canvas:#1b1b1d; --pill:#232326; --ink:#f2f2f4; --ink2:#a0a0a8; --hov:#2e2e33; --onb:#30345a; --ont:#a9b4ff; --line:#34343a; --go:#f2f2f4; --goi:#111; --errb:#43211f; --err:#ffb4ab;
+  --shadow:0 1px 2px rgba(0,0,0,.4), 0 6px 18px rgba(0,0,0,.35); }
 * { box-sizing:border-box; margin:0; }
 html,body { height:100%; }
-body { background:var(--bg); color:var(--tx); font:13px/1.45 Inter,-apple-system,"Segoe UI",sans-serif; display:flex; flex-direction:column; justify-content:flex-end; overflow:hidden; }
-#log { overflow:auto; padding:12px 14px 4px; display:flex; flex-direction:column; gap:8px; min-height:0; }
-#log { scrollbar-width:thin; scrollbar-color:var(--bd) transparent; }
-#log:empty { display:none; }
-.me { align-self:flex-end; background:var(--bg2); border-radius:12px; padding:7px 11px; max-width:85%; white-space:pre-wrap; overflow-wrap:anywhere; flex:none; }
-.ai { white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; flex:none; }
-.step { color:var(--mut); font-size:12px; flex:none; }
-.err { color:var(--err); overflow-wrap:anywhere; flex:none; }
-#bar { flex:none; margin:10px; border:1px solid var(--bd); background:var(--bg2); border-radius:14px; padding:8px 8px 8px 12px; }
-#bar:focus-within { border-color:var(--mut); }
-textarea { display:block; width:100%; height:22px; max-height:110px; resize:none; border:0; outline:0; background:none; color:inherit; font:inherit; font-size:14px; line-height:22px; padding:0; scrollbar-width:none; }
-textarea::placeholder { color:var(--mut); }
-.row { display:flex; align-items:center; gap:8px; margin-top:8px; height:30px; }
-#sel { flex:1; min-width:0; color:var(--mut); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-#model { appearance:none; -webkit-appearance:none; border:0; background:none; color:var(--mut); font:inherit; font-size:12px; text-align:right; max-width:170px; cursor:pointer; outline-offset:2px; }
-button { border:0; font:inherit; cursor:pointer; color:inherit; background:none; }
-#new { color:var(--mut); font-size:12px; padding:4px 6px; }
-#new:hover,#model:hover { color:var(--tx); }
-#go { width:30px; height:30px; border-radius:50%; background:var(--tx); color:var(--bg); display:grid; place-items:center; flex:none; }
-#go:disabled { opacity:.35; cursor:default; }
-#go svg { width:16px; height:16px; }
+body { background:var(--canvas); color:var(--ink); font:14.5px/1.45 "TT Commons",-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Inter,sans-serif; overflow:hidden; }
+button { font:inherit; color:inherit; background:none; border:0; padding:0; cursor:pointer; }
+button:focus-visible { outline:2px solid var(--ont); outline-offset:1px; }
+svg { display:block; fill:none; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; }
+/* --n: how high this font's letters sit in their line, in em (measured in JS) — everything next to an icon goes down by it */
+#wrap { position:absolute; left:10px; right:10px; bottom:10px; display:flex; flex-direction:column; gap:8px; }
+#log { position:relative; overflow:auto; display:flex; flex-direction:column; gap:8px; padding:34px 12px 12px; background:var(--pill); border-radius:18px; box-shadow:var(--shadow); user-select:text; scrollbar-width:thin; scrollbar-color:var(--line) transparent; }
+#new { position:absolute; top:8px; right:10px; font-size:12.5px; color:var(--ink2); padding:3px 8px; border-radius:7px; }
+#new:hover { background:var(--hov); }
+.m { white-space:pre-wrap; overflow-wrap:anywhere; padding:calc(9px + var(--n,0em)) 13px calc(9px - var(--n,0em)); border-radius:14px; max-width:88%; flex:none; align-self:flex-start; background:var(--hov); }
+.m.user { align-self:flex-end; background:var(--onb); }
+.m.err { background:var(--errb); color:var(--err); }
+.m.step { background:none; color:var(--ink2); padding:2px 4px; font-size:13px; }
+.m.busy { color:var(--ink2); display:flex; align-items:center; gap:8px; }
+.dots { display:inline-flex; gap:3px; flex:none; }
+.dots b { width:5px; height:5px; border-radius:50%; background:currentColor; animation:dot 1s infinite ease-in-out; }
+.dots b:nth-child(2) { animation-delay:.15s; } .dots b:nth-child(3) { animation-delay:.3s; }
+@keyframes dot { 0%,80%,100% { opacity:.25; } 40% { opacity:1; } }
+#box { flex:none; display:flex; align-items:flex-end; gap:8px; padding:8px; background:var(--pill); border-radius:18px; box-shadow:var(--shadow); }
+textarea { flex:1; min-width:0; border:0; outline:0; resize:none; background:none; color:inherit; font:inherit; font-size:15px; line-height:21px; height:35px; padding:calc(7px + var(--n,0em)) 2px calc(7px - var(--n,0em)); overflow:hidden; scrollbar-width:none; }
+textarea::placeholder { color:var(--ink2); }
+.ib { width:35px; height:35px; border-radius:11px; display:grid; place-items:center; flex:none; color:var(--ink2); }
+.ib:hover { background:var(--hov); color:var(--ink); }
+#star { color:#1d1d1f; background:#fde047; }
+#star svg { width:23px; height:23px; }
+#mic.rec { background:#e5342f; color:#fff; animation:rec 1.2s ease-in-out infinite; } #mic.wait { opacity:.5; }
+@keyframes rec { 50% { box-shadow:0 0 0 5px rgba(229,52,47,.18); } }
+#go { background:var(--go); color:var(--goi); } #go:disabled { opacity:.25; cursor:default; }
+#chip { display:inline-flex; align-items:center; gap:4px; height:35px; padding:0 8px 0 11px; border-radius:9px; background:var(--hov); font-size:13px; font-weight:550; flex:none; max-width:190px; }
+#chip span { position:relative; top:var(--n,0em); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#chip:hover,#chip.on { background:var(--onb); }
+#menu { position:absolute; left:43px; bottom:59px; width:320px; overflow:auto; background:var(--pill); border-radius:14px; box-shadow:var(--shadow), 0 0 0 1px var(--line); padding:6px; z-index:5; scrollbar-width:thin; scrollbar-color:var(--line) transparent; animation:fly .14s ease-out; }
+@keyframes fly { from { transform:translateY(6px); } }
+.h { font-size:12.5px; font-weight:600; color:var(--ink2); padding:7px 10px 4px; }
+.r { display:flex; align-items:center; gap:8px; width:100%; height:33px; padding:0 10px; border-radius:9px; text-align:left; font-size:14.5px; line-height:1.25; }
+.r:hover { background:var(--hov); } .r b { font-weight:500; white-space:nowrap; } .r.cur b { font-weight:650; } .r b,.r small { position:relative; top:var(--n,0em); } .r small { color:var(--ink2); font-size:12px; margin-left:auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .r svg { margin-left:auto; flex:none; } .r small + svg { margin-left:0; }
+.sep { display:block; height:1px; background:var(--line); margin:5px 6px; }
+.lv { display:flex; gap:4px; padding:2px 6px 6px; flex-wrap:wrap; }
+.lv button { padding:calc(6px + var(--n,0em)) 10px calc(6px - var(--n,0em)); line-height:1.35; border-radius:8px; background:var(--hov); font-size:13px; } .lv button.on { background:var(--onb); color:var(--ont); font-weight:600; }
+.hint { font-size:12px; color:var(--ink2); padding:6px 10px; }
 .hidden { display:none !important; }
-@keyframes p { 50% { opacity:.45; } }
-.live { animation:p 1.6s ease-in-out infinite; }
-@media (prefers-reduced-motion:reduce) { .live { animation:none; } }
+/* folded: only the star, like the ✦ button in the board's toolbar */
+body.min { background:var(--pill); }
+body.min #log, body.min #menu, body.min #chip, body.min #t, body.min #mic, body.min #go { display:none; }
+body.min #wrap { inset:0; } body.min #box { width:100%; height:100%; padding:0; border-radius:0; box-shadow:none; background:none; align-items:center; justify-content:center; }
+body.min #star { width:44px; height:40px; background:none; color:var(--ink); } body.min #star:hover { background:var(--hov); }
+body.min.busy #star { color:var(--ont); animation:pulse 1.4s ease-in-out infinite; } body.min.news #star { background:#fde047; color:#1d1d1f; }
+@keyframes pulse { 50% { opacity:.35; } }
+/* VG's own see-through panels over Figma (app/figma_bar.py): the bar and, separately, the square star */
+.ov body { background:none; } .ov #wrap { left:16px; right:16px; bottom:16px; } .ov #menu { left:0; bottom:59px; }
+.ov.bar #star { display:none; }
+.ov.star #wrap { inset:16px; } .ov.star #box { width:48px; height:48px; padding:6px; border-radius:13px; }
+.ov.star #box > :not(#star), .ov.star #log, .ov.star #menu { display:none; }
+.ov.star #star { width:36px; height:36px; border-radius:9px; background:none; color:var(--ink); } .ov.star #star:hover { background:var(--hov); }
+.ov.star #star svg { width:24px; height:24px; }
+.ov.star #star.on, .ov.star #star.news { background:#fde047; color:#1d1d1f; } .ov.star #star.busy:not(.on) { color:var(--ont); animation:pulse 1.4s ease-in-out infinite; }
+.ov.pop #wrap { animation:pop .18s cubic-bezier(.2,.8,.2,1); } @keyframes pop { from { transform:translateY(8px); } }
+@media (prefers-reduced-motion:reduce) { *, *::before { animation:none !important; } }
 </style></head><body>
-<div id="log" aria-live="polite"></div>
-<div id="bar">
-  <textarea id="t" rows="1" placeholder="Что сделать в этом файле?" aria-label="Запрос"></textarea>
-  <div class="row"><span id="sel"></span><button id="new" class="hidden">Новый разговор</button><select id="model" aria-label="Модель"></select>
-    <button id="go" aria-label="Отправить" disabled></button></div>
+<div id="wrap">
+  <div id="log" class="hidden" aria-live="polite"><button id="new">Новый чат</button></div>
+  <div id="menu" class="hidden"></div>
+  <div id="box">
+    <button class="ib" id="star"></button>
+    <button id="chip" class="hidden" aria-haspopup="true"><span></span><svg width="14" height="14" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></svg></button>
+    <textarea id="t" rows="1" placeholder="С чего начнём?" aria-label="Запрос"></textarea>
+    <button class="ib hidden" id="mic" title="Голосом"><svg width="19" height="19" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11.5" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5v3.5"/></svg></button>
+    <button class="ib" id="go" disabled></button>
+  </div>
 </div>
 <script>
-const URL_ = "http://localhost:__VG_PORT__/figma/", TOKEN = "__VG_TOKEN__", STEPS = 14;
-const $ = (i) => document.getElementById(i), log = $("log"), t = $("t"), go = $("go");
-const SEND = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg>';
-const STOP = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>';
-let chat = null, chatEngine = null, busy = null, online = false, hist = [], seq = 0, spare = false, note = "";
+const URL_ = "http://localhost:__VG_PORT__/figma/", TOKEN = "__VG_TOKEN__", STEPS = 14, HOST = window.VGBAR || null, STARV = !!HOST && HOST.view === "star", EDGE = HOST ? 32 : 20;
+let MAXH = 420, ROOM = 560;
+const $ = (i) => document.getElementById(i), log = $("log"), t = $("t"), go = $("go"), B = document.body.classList;
+const SEND = '<svg width="18" height="18" viewBox="0 0 24 24" style="stroke-width:2.2"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
+const STOP = '<svg width="16" height="16" viewBox="0 0 24 24" style="fill:currentColor;stroke:none"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>';
+const CHECK = '<svg width="15" height="15" viewBox="0 0 24 24" style="stroke-width:2.4"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+$("star").innerHTML = '<svg viewBox="0 0 24 24" style="fill:currentColor;stroke:none"><path transform="translate(0 2)" d="M12 2.5c.5 4.6 2.9 7 7.5 7.5v.1c-4.6.5-7 2.9-7.5 7.5h-.1c-.5-4.6-2.9-7-7.5-7.5v-.1c4.6-.5 7-2.9 7.5-7.5z"/></svg>';
+let chat = null, chatEngine = null, busy = null, online = false, hist = [], seq = 0, spare = false, note = "", engines = [], pref = {}, mic = "", canMic = false, sel = "", off = "";
 const wait = {};
 
 /* the plugin's main thread */
-const post = (m) => parent.postMessage({ pluginMessage: m }, "*");
-const main = (type, x) => new Promise(r => { const id = ++seq; wait[id] = r; post({ type, id, ...x }); });
+const post = HOST ? (m) => window.webkit.messageHandlers.vg.postMessage(JSON.stringify(m)) : (m) => parent.postMessage({ pluginMessage: m }, "*");
+const plugin = (type, x) => new Promise(r => { const id = ++seq; wait[id] = r; post({ ...x, type, id }); });
+const main = HOST ? async (type, x) => (await api("call", { ...x, type })).r : plugin;       // over Figma: through VG to the hidden plugin
 onmessage = (e) => {
   const m = e.data && e.data.pluginMessage;
   if (!m) return;
   if (m.type === "reply" && wait[m.id]) { wait[m.id](m.r); delete wait[m.id]; }
-  if (m.type === "sel") $("sel").textContent = !m.n ? "Ничего не выделено" : m.n === 1 ? "Выделено: " + m.name : "Выделено: " + m.n;
+  if (m.type === "sel") { told = { n: m.n, name: m.name }; nudge(); setSel(m); }
+  if (m.type === "init") { pref = m.pref || {}; fold(!!m.min, true); chip(); }
 };
+let told = null, nudge = () => {};
+function setSel(m) { sel = !m.n ? "" : m.n === 1 ? `Что сделать с «${m.name}»?` : `Что сделать с выделенным (${m.n})?`; hint(); }
 
 /* VG on this computer */
 async function api(path, body) {
   const o = { method: body ? "POST" : "GET", headers: { "X-VG-Token": TOKEN, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined };
   let txt = null;
   if (!spare) try { txt = await (await fetch(URL_ + path, o)).text(); } catch { txt = null; }
-  if (txt === null) { const r = await main("http", { url: URL_ + path, ...o }); if (!r.net) { txt = r.text; spare = true; } }
+  if (txt === null) { const r = HOST ? { net: true } : await plugin("http", { url: URL_ + path, ...o }); if (!r.net) { txt = r.text; spare = true; } }
   if (txt === null) { spare = false; const e = new Error("VG не отвечает. Открой VG на этом компьютере"); e.net = true; throw e; }
   let j; try { j = JSON.parse(txt); } catch { j = { ok: false, error: "VG ответил непонятно" }; }
   if (!j.ok) throw new Error(j.error || "Не получилось");
   return j;
 }
 
+/* size: the window is exactly as tall as what is in it; it grows upwards */
 function fit() {
-  t.style.height = "22px"; t.style.height = Math.min(110, t.scrollHeight) + "px";
-  const bar = $("bar").offsetHeight + 20;
-  log.style.maxHeight = "none";
-  const want = Math.min(340, bar + (log.childElementCount ? log.scrollHeight : 0));
-  log.style.maxHeight = (want - bar) + "px";
+  if (B.contains("min")) return;
+  t.style.height = "35px";
+  const h = Math.min(t.scrollHeight, 21 * 3 + 14);
+  t.style.height = Math.max(35, h) + "px"; t.style.overflowY = t.scrollHeight > h + 1 ? "auto" : "hidden";
+  const box = $("box").offsetHeight + EDGE, menu = $("menu");
+  log.style.maxHeight = "none"; menu.style.maxHeight = "none";
+  let want = box + (log.classList.contains("hidden") ? 0 : Math.min(Math.min(MAXH, ROOM) - box, log.scrollHeight + 8));
+  log.style.maxHeight = (want - box - 8) + "px";
+  if (!menu.classList.contains("hidden")) { const mh = Math.min(ROOM, menu.scrollHeight + 2); menu.style.maxHeight = mh + "px"; want = Math.max(want, mh + box + 6); }
   post({ type: "size", h: want });
   log.scrollTop = log.scrollHeight;
 }
-function add(cls, text) { const d = document.createElement("div"); d.className = cls; d.textContent = text; log.append(d); fit(); return d; }
-function state() {
-  go.innerHTML = busy ? STOP : SEND; go.setAttribute("aria-label", busy ? "Остановить" : "Отправить");
-  go.disabled = !busy && (!t.value.trim() || !online);
-  $("new").classList.toggle("hidden", !log.childElementCount || !!busy);
+function fold(on, quiet) {
+  B.toggle("min", on); B.remove("news"); $("menu").classList.add("hidden");
+  $("star").title = on ? "Открыть VG" : "Свернуть";
+  $("star").setAttribute("aria-label", $("star").title);
+  post({ type: "fold", on, quiet });
+  if (!on) { if (innerWidth > 300) fit(); t.focus(); }           // still 70 px wide: measured once the window has grown
 }
+function msg(cls, text) { log.classList.remove("hidden"); const d = document.createElement("div"); d.className = "m " + cls; d.textContent = text; log.append(d); fit(); return d; }
+function state() {
+  go.innerHTML = busy ? STOP : SEND; go.title = busy ? "Остановить" : "Отправить (Enter)"; go.setAttribute("aria-label", go.title);
+  go.disabled = !busy && (!t.value.trim() || !online);
+  $("new").classList.toggle("hidden", !!busy); B.toggle("busy", !!busy);
+  if (HOST) post({ type: "busy", busy: !!busy });
+}
+function hint() { t.placeholder = off || (mic === "rec" ? "Говори…" : sel || "С чего начнём?"); }
+
+/* [нейросеть · модель · уровень ▾], as on the board */
+const pick = () => {
+  const e = engines.find(x => x.key === pref.engine) || engines[0];
+  if (!e) return null;
+  const m = e.models.find(x => x.key === pref[e.key + ":model"]) || e.models.find(x => x.key === e.model) || e.models[0];
+  const l = e.efforts.find(x => x.key === pref[e.key + ":effort"]) || e.efforts.find(x => x.key === e.effort) || e.efforts[0];
+  return { e, m, l };
+};
+function chip() {
+  const p = pick(); $("chip").classList.toggle("hidden", !p);
+  if (!p) return;
+  $("chip").firstElementChild.textContent = p.e.name;
+  $("chip").title = [p.e.name, p.e.models.length > 1 ? p.m.label : "", p.l && p.l.label].filter(Boolean).join(" · ");
+}
+function menu(open) {
+  const el = $("menu"), p = pick();
+  $("chip").classList.toggle("on", open); el.classList.toggle("hidden", !open);
+  if (!open || !p) return fit();
+  el.textContent = "";
+  const head = (x) => { const d = document.createElement("div"); d.className = "h"; d.textContent = x; el.append(d); };
+  const sep = () => { const i = document.createElement("i"); i.className = "sep"; el.append(i); };
+  const set = (x) => { Object.assign(pref, x); post({ type: "pref", pref }); chip(); menu(true); };
+  const row = (on, label, nt, f) => { const b = document.createElement("button"); b.className = "r" + (on ? " cur" : ""); const n = document.createElement("b"); n.textContent = label; b.append(n);
+    if (nt) { const s = document.createElement("small"); s.textContent = nt; b.append(s); } if (on) b.insertAdjacentHTML("beforeend", CHECK); b.onclick = f; el.append(b); };
+  head("Нейросеть"); engines.forEach(e => row(e === p.e, e.name, "", () => set({ engine: e.key })));
+  if (p.e.models.length > 1) { sep(); head("Модель"); p.e.models.forEach(m => row(m === p.m, m.label, m.note, () => set({ [p.e.key + ":model"]: m.key }))); }
+  if (p.e.efforts.length) { sep(); head("Уровень"); const d = document.createElement("div"); d.className = "lv"; el.append(d);
+    p.e.efforts.forEach(l => { const b = document.createElement("button"); b.textContent = l.label; if (l === p.l) b.className = "on"; b.onclick = () => set({ [p.e.key + ":effort"]: l.key }); d.append(b); }); }
+  if (engines.length < 4) { const d = document.createElement("div"); d.className = "hint"; d.textContent = "GPT и Grok появятся здесь, когда подключишь их в VG"; el.append(d); }
+  fit();
+}
+
 const plain = (x) => x.replace(/\*\*|__|^#+ /gm, "").replace(/^[-*] /gm, "• ").replace(/`([^`]*)`/g, "$1").replace(/\n{3,}/g, "\n\n");
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
@@ -94,63 +191,131 @@ async function answer(job, live) {
     catch (e) { if (e.net && ++bad < 8) continue; throw e; }        // a short hiccup is not a failure
     if (r.state === "done") return r;
     if (r.state === "error") throw new Error(r.error);
-    live.textContent = note || r.why || "Думаю…";
+    live.textContent = note || r.why || "Думает…";
   }
 }
 
 async function ask(text) {
-  const job = busy = { stop: false };
-  add("me", text); t.value = ""; state();
-  const live = add("step live", "Смотрю на файл…");
-  const [engine, model] = $("model").value.split("|");
+  const p = pick(); if (!p) return;
+  const job = busy = { stop: false }, engine = p.e.key;
+  menu(false); msg("user", text); t.value = ""; state();
+  const row = msg("busy", ""); row.innerHTML = '<i class="dots"><b></b><b></b><b></b></i><span></span>';
+  const live = row.lastElementChild; live.textContent = "Смотрит на файл…"; fit();
   const said = []; note = "";
   try {
     if (chatEngine !== engine) chat = null;
     const c = await main("context");
-    let msg = { text, context: c.context, image: c.image, history: hist.slice(-6).join("\n") };
+    let out = { text, context: c.context, image: c.image, history: hist.slice(-6).join("\n") };
     for (let i = 0; ; i++) {
       if (job.stop) break;
-      if (!note) live.textContent = "Думаю…";
-      chat = (await api("send", { ...msg, chat, engine, model })).chat; chatEngine = engine;
+      if (!note) live.textContent = "Думает…";
+      chat = (await api("send", { ...out, chat, engine, model: p.m && p.m.key, effort: p.l && p.l.key })).chat; chatEngine = engine;
       const r = await answer(job, live);
       if (!r || job.stop) break;
       if (r.say) said.push(plain(r.say));
-      if (!r.code) { if (!r.say) throw new Error("Пустой ответ — попробуй ещё раз"); live.remove(); add("ai", plain(r.say)); break; }
-      if (i >= STEPS) { add("step", "Остановился: слишком много шагов. Напиши «продолжай»."); break; }
-      note = r.say ? plain(r.say).split("\n")[0].slice(0, 150) : note; live.textContent = note || "Рисую…"; fit(); await sleep(30);
+      if (!r.code) { if (!r.say) throw new Error("Пустой ответ — попробуй ещё раз"); row.remove(); msg("ai", plain(r.say)); break; }
+      if (i >= STEPS) { msg("step", "Остановился: слишком много шагов. Напиши «продолжай»."); break; }
+      note = r.say ? plain(r.say).split("\n")[0].slice(0, 150) : note; live.textContent = note || "Рисует…"; fit(); await sleep(30);
       const x = await main("run", { code: r.code });
-      msg = { result: x.result, image: x.image };
+      out = { result: x.result, image: x.image };
     }
-    if (job.stop) add("step", "Остановлено. Что уже нарисовано, осталось — отменить можно ⌘Z.");
-  } catch (e) { add("err", e.message); if (e.net) { online = false; hello(); } }
-  live.remove();
+    if (job.stop) msg("step", "Остановлено. Что уже нарисовано, осталось — отменить можно ⌘Z.");
+  } catch (e) { msg("err", e.message); if (e.net) { online = false; hello(); } }
+  row.remove();
   hist.push("Человек: " + text.slice(0, 500)); if (said.length) hist.push("Ты: " + said.join(" ").slice(0, 700));
-  busy = null; state(); fit(); t.focus();
+  busy = null; state(); fit();
+  if (HOST) post({ type: "news" });
+  if (B.contains("min")) B.add("news"); else t.focus();           // folded meanwhile: the star turns yellow — there is an answer
 }
 
 async function hello() {
-  const was = $("model").value;
   try {
     const m = await api("models");
-    const s = $("model"); s.textContent = "";
-    for (const e of m.engines) for (const x of e.models) s.add(new Option(e.models.length > 1 || e.key === "claude" ? x.label : e.name, e.key + "|" + x.key, false, e === m.engines[0] && x.key === e.model));
-    if (was && [...s.options].some(o => o.value === was)) s.value = was;
-    online = m.engines.length > 0;
-    t.placeholder = online ? "Что сделать в этом файле?" : "Подключи ИИ в VG — и можно писать";
-  } catch (e) {
-    online = false; t.placeholder = e.net ? "Открой VG — плашка подключится сама" : e.message;
-  }
-  state();
+    engines = m.engines; canMic = !!m.mic; online = engines.length > 0; off = online ? "" : "Подключи ИИ в VG — и можно писать";
+  } catch (e) { online = false; off = e.net ? "Открой VG — плашка подключится сама" : e.message; }
+  $("mic").classList.toggle("hidden", !(online && canMic));
+  hint(); chip(); state();
   if (!online) setTimeout(hello, 3000);
 }
 
+$("mic").onclick = async () => {
+  const b = $("mic");
+  try {
+    if (mic === "rec") {
+      mic = "wait"; b.className = "ib wait"; b.disabled = true;
+      const r = await api("mic/stop", {});
+      if (r.text) t.value = (t.value ? t.value.trimEnd() + " " : "") + r.text.trim();
+      mic = "";
+    } else { await api("mic/start", {}); mic = "rec"; }
+  } catch (e) { mic = ""; msg("err", e.message); }
+  b.disabled = false; b.className = "ib" + (mic ? " " + mic : ""); b.title = mic ? "Остановить и вставить текст" : "Голосом";
+  hint(); fit(); state(); if (!mic) t.focus();
+};
+$("star").onclick = () => { if (!HOST) fold(!B.contains("min")); };
+$("chip").onclick = async () => { const open = $("menu").classList.contains("hidden"); menu(open); if (open) { try { engines = (await api("models")).engines; chip(); if (!$("menu").classList.contains("hidden")) menu(true); } catch {} } };
+document.addEventListener("pointerdown", (e) => { if (!$("menu").classList.contains("hidden") && !e.target.closest("#menu,#chip")) menu(false); });
 t.addEventListener("input", () => { fit(); state(); });
-t.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!busy && !go.disabled) ask(t.value.trim()); }
-  if (e.key === "Escape" && !t.value && !busy) post({ type: "close" });
+document.addEventListener("keydown", (e) => {
+  if (e.target === t && e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!busy && !go.disabled) ask(t.value.trim()); }
+  if (e.key === "Escape") { if (!$("menu").classList.contains("hidden")) menu(false); else if (HOST) post({ type: "fold" }); else if (!B.contains("min")) fold(true); }
 });
 go.onclick = () => { if (busy) busy.stop = true; else if (t.value.trim()) ask(t.value.trim()); };
-$("new").onclick = () => { chat = null; hist = []; log.textContent = ""; state(); fit(); t.focus(); };
+$("new").onclick = () => { chat = null; hist = []; log.querySelectorAll(".m").forEach(x => x.remove()); log.classList.add("hidden"); state(); fit(); t.focus(); };
 setInterval(() => { if (online && !busy) api("ping").catch(() => { online = false; hello(); }); }, 30000);
-state(); fit(); post({ type: "ready" }); hello(); t.focus();
+let width = innerWidth;
+addEventListener("resize", () => { if (innerWidth !== width) { width = innerWidth; if (width > 300) fit(); } });
+
+/* how high the letters sit: «TT Commons» has a tall ascent, so its text looks lifted next to icons; the system font needs nothing */
+function measure() {
+  const f = getComputedStyle(document.body).fontFamily, c = document.createElement("canvas").getContext("2d"); c.font = "550 100px " + f;
+  const d = document.createElement("div"), i = document.createElement("i");
+  d.style.cssText = `position:absolute;visibility:hidden;font:550 100px/200px ${f}`; i.style.cssText = "display:inline-block;width:1px;height:0"; d.append("H", i); document.body.append(d);
+  const base = i.getBoundingClientRect().bottom - d.getBoundingClientRect().top; d.remove();            // where the baseline of a 200 px line is
+  const n = (100 - (base - c.measureText("H").actualBoundingBoxAscent / 2)) / 100;
+  document.documentElement.style.setProperty("--n", Math.max(-.15, Math.min(.2, n || 0)).toFixed(3) + "em");
+}
+measure();
+
+if (HOST) {
+  /* called by VG (figma_bar.py) */
+  window.vg = {
+    dark: (on) => document.documentElement.classList.toggle("figma-dark", on),
+    sel: (m) => { if (!STARV) setSel(m); },
+    room: (h) => { ROOM = Math.max(260, h); if (!STARV) fit(); },
+    shown: () => { const c = document.documentElement.classList; c.remove("pop"); void document.body.offsetWidth; c.add("pop"); fit(); t.focus(); },
+    star: (s) => { for (const k of ["on", "busy", "news"]) $("star").classList.toggle(k, !!s[k]); $("star").title = s.on ? "Свернуть" : "Спросить ИИ"; $("star").setAttribute("aria-label", $("star").title); },
+  };
+  /* the star moves by itself, the bar by its empty edge; a press that didn't travel is a click */
+  let at = null, far = false;
+  $("box").addEventListener("pointerdown", (e) => { if (e.button || (!STARV && e.target !== $("box"))) return; at = [e.screenX, e.screenY]; far = false; e.currentTarget.setPointerCapture(e.pointerId); });
+  $("box").addEventListener("pointermove", (e) => { if (!at) return; const dx = e.screenX - at[0], dy = e.screenY - at[1]; if (!far && Math.hypot(dx, dy) < 5) return; far = true; at = [e.screenX, e.screenY]; post({ type: "drag", dx, dy }); });
+  $("box").addEventListener("pointerup", () => { if (!at) return; at = null; if (far) post({ type: "drag", end: true }); else if (STARV) post({ type: "toggle" }); });
+  $("star").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") post({ type: "toggle" }); });
+  document.addEventListener("contextmenu", (e) => { if (e.target === t) return; e.preventDefault(); if (STARV) post({ type: "menu" }); });
+  if (!STARV) { pref = HOST.pref || {}; state(); fit(); hello(); }
+  post({ type: "ready" });
+} else {
+  state(); post({ type: "ready" }); agent();
+}
+
+/* inside the plugin: VG draws the bar over Figma and this page only passes its requests on. No VG or no panels -> own window */
+async function agent() {
+  const id = Math.random().toString(36).slice(2); let win = null, miss = 0;
+  const say = (quick) => api("agent", { id, sel: told, vis: document.visibilityState, dark: document.documentElement.classList.contains("figma-dark"), quick });
+  const work = (r) => { for (const c of r.cmds || []) {
+    if (c.type === "quit") return post({ type: "quit" });
+    plugin(c.type, { code: c.code }).then(x => api("agent/reply", { id, cid: c.cid, r: x })).catch(() => {});
+  } };
+  nudge = () => { if (win === false) say(true).then(work).catch(() => {}); };      // at once: the long poll may hang for 3 s
+  document.addEventListener("visibilitychange", () => nudge());
+  const own = (on) => { if (win === on) return; win = on; post({ type: "window", on }); if (on) hello(); };
+  for (;;) {
+    let r;
+    try { r = await say(false); miss = 0; }
+    catch (e) { if (++miss > 4) own(true); await sleep(1500); continue; }       // VG restarts in a few seconds: don't flash a window
+    if (!r.overlay) { own(true); await sleep(4000); continue; }
+    own(false);
+    work(r);
+  }
+}
 </script></body></html>

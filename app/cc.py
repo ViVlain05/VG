@@ -39,21 +39,42 @@ CHATS = CC / "chats"
 DEFAULT_ROOT = HOME / "Монтаж"
 # the models the picker offers, top to bottom (Dima, 2026-12-05): Sonnet first (the default), Fable last (used least).
 MODEL_LIST = [
-    ("claude-sonnet-5-5", "Sonnet 5.5", "по умолчанию"),
-    ("claude-opus-5-5", "Opus 5.5", ""), ("claude-opus-4-8", "Opus 4.8", ""), ("claude-opus-4-6", "Opus 4.6", ""),
+    ("claude-sonnet-5-6", "Sonnet 5.6", "по умолчанию"), ("claude-sonnet-5-5", "Sonnet 5.5", ""),
+    ("claude-opus-5-6", "Opus 5.6", ""), ("claude-opus-5-5", "Opus 5.5", ""), ("claude-opus-4-8", "Opus 4.8", ""), ("claude-opus-4-6", "Opus 4.6", ""),
     ("claude-fable-5-2", "Fable 5.2", "самая мощная, быстрее всех тратит лимит"),
 ]
+BASE_MODELS = tuple(MODEL_LIST)             # what the code knows; app/cc_models.py adds what Anthropic has now
 MODELS = tuple(k for k, _, _ in MODEL_LIST)
-DEFAULT_MODEL = "claude-sonnet-5-5"
+DEFAULT_MODEL = "claude-sonnet-5-6"
 # older settings / chats -> the nearest model still in the list (the last pick is kept, just under its new id)
-MODEL_ALIAS = {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5", "claude-opus-5": "claude-opus-5-5",
+MODEL_ALIAS = {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-6", "claude-opus-5": "claude-opus-5-5",
                "claude-opus-4-7": "claude-opus-4-8", "claude-sonnet-5": "claude-sonnet-5-5",
                "claude-sonnet-4-6": "claude-sonnet-5-5", "claude-fable-5-1": "claude-fable-5-2", "claude-fable-5": "claude-fable-5-2"}
 
 
 def norm_model(m) -> str:
+    if m in MODELS:
+        return m
     m = MODEL_ALIAS.get(m, m)
-    return m if m in MODELS else DEFAULT_MODEL
+    if m in MODELS:
+        return m
+    from .cc_models import parse                 # retired or not known yet: the newest of the same family
+    p = parse(m)
+    same = [k for k in MODELS if p and parse(k)[0] == p[0]]
+    return same[0] if same else DEFAULT_MODEL if DEFAULT_MODEL in MODELS else MODELS[0]
+
+
+def set_models(rows: list[dict]) -> None:
+    """Anthropic's list ({id, name, ctx}) -> the picker (cc_models.merged)."""
+    global MODELS
+    from .cc_models import merged
+    MODEL_LIST[:] = merged(list(BASE_MODELS), rows)
+    MODELS = tuple(k for k, _, _ in MODEL_LIST)
+    for r in rows or []:
+        if r.get("id") in MODELS and r.get("ctx"):
+            CTX_WINDOW[r["id"]] = int(r["ctx"])
+
+
 EFFORTS = ("low", "medium", "high", "extra", "max")
 
 # How effort reaches Claude Code (docs: code.claude.com/docs/en/model-config "Adjust effort level" + "ultracode",
@@ -1086,6 +1107,8 @@ def default_engine() -> str:
 
 
 def start() -> None:
+    from . import cc_models
+    cc_models.start()              # before the chats are read: a pick newer than this code must survive
     import_pending()
     threading.Thread(target=_ops_loop, name="cc-ops", daemon=True).start()
     _ensure_waiter()
@@ -1147,6 +1170,11 @@ def prune_plain_chats(now: float | None = None) -> int:
 
 
 # ------------------------------------------------------------------ API
+@bp.get("/api/models")
+def api_models():
+    return jsonify(ok=True, model_list=[{"key": k, "label": l, "note": n} for k, l, n in MODEL_LIST])
+
+
 @bp.get("/api/state")
 def api_state():
     return jsonify(ok=True, **public(load()))

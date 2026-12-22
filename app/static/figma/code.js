@@ -1,26 +1,49 @@
-// VG in Figma — the main thread: reads the selection, runs the AI's code in the open file, keeps the bar at the bottom.
+// VG in Figma — the main thread: reads the selection, runs the AI's code in the open file, keeps the bar in its place.
 // Plain ES2017 on purpose: Figma's plugin sandbox is picky about newer syntax.
-var W = 560, H = 132, TITLE = 44, GAP = 76;      // GAP: clear of Figma's own bottom toolbar
-var curH = H;
+//
+// Normally the user sees none of this window: VG draws ✦ and the bar over Figma itself (app/figma_bar.py) and this plugin only
+// reads and draws in the file. The window is for when VG can't (Windows, VG is closed).
+//
+// Two faces of one window: the bar above Figma's bottom toolbar and, folded, a small ✦ tile beside that toolbar. (Figma lets no
+// plugin into the toolbar itself.) Each face remembers where the user dragged it, as an offset in screen pixels from the
+// bottom centre of the canvas, so it stays put when the canvas is moved or zoomed and comes back there next time.
+var TITLE = 40;
+var SIZE = { bar: { w: 600, h: 71 }, min: { w: 70, h: 48 } };
+var HOME = { bar: { dx: -300, dy: -76 }, min: { dx: -390, dy: -12 } };       // -76: clear of the toolbar; min: left of it
+var st = { min: false, at: {}, pref: {} }, face = 'bar', placed = null;
 
-function place(h) {
+function spot(f, h) {
+  var b = figma.viewport.bounds, z = figma.viewport.zoom, w = SIZE[f].w, o = st.at[f] || HOME[f];
+  var W = b.width * z, H = b.height * z, full = h + TITLE;
+  var left = Math.max(8, Math.min(W - w - 8, W / 2 + o.dx)), bottom = Math.max(full + 8, Math.min(H - 8, H + o.dy));
+  return { x: b.x + left / z, y: b.y + (bottom - full) / z, dx: left - W / 2, dy: bottom - H };
+}
+// dragged since we last placed it? then this is its place now
+function learn() {
+  if (!placed) return;
+  var p;
+  try { p = figma.ui.getPosition().canvasSpace; } catch (e) { return; }
   var b = figma.viewport.bounds, z = figma.viewport.zoom;
-  return { x: b.x + (b.width - W / z) / 2, y: b.y + b.height - (h + TITLE + GAP) / z };
+  var dx = (p.x - b.x - b.width / 2) * z, dy = (p.y - b.y - b.height) * z + SIZE[face].h + TITLE;
+  if (Math.abs(dx - placed.dx) > 3 || Math.abs(dy - placed.dy) > 3) { st.at[face] = { dx: Math.round(dx), dy: Math.round(dy) }; save(); }
 }
-
-figma.showUI(__html__, { width: W, height: H, title: 'VG', themeColors: true, position: place(H) });
-try { figma.root.setRelaunchData({ open: 'Спросить ИИ в этом файле' }); } catch (e) { /* view-only file */ }
-
-// grow upwards: the bottom edge stays where it is, also after the user has dragged the window
-function resize(h) {
-  h = Math.max(80, Math.min(560, Math.round(h)));
-  if (h === curH) return;
-  var pos = null;
-  try { pos = figma.ui.getPosition().canvasSpace; } catch (e) { pos = null; }
-  figma.ui.resize(W, h);
-  if (pos) figma.ui.reposition(pos.x, pos.y + (curH - h) / figma.viewport.zoom);
-  curH = h;
+function put(f, h) {
+  face = f; SIZE[f].h = h;
+  placed = spot(f, h);
+  figma.ui.resize(SIZE[f].w, h);
+  figma.ui.reposition(placed.x, placed.y);
 }
+function resize(h) {                          // grows upwards: the bottom edge stays where it is
+  h = Math.max(60, Math.min(580, Math.round(h)));
+  if (face !== 'bar' || h === SIZE.bar.h) return;
+  learn(); put('bar', h);
+}
+function fold(on, quiet) {
+  if (!quiet) learn();
+  st.min = on; save();
+  put(on ? 'min' : 'bar', on ? 48 : SIZE.bar.h);
+}
+function save() { figma.clientStorage.setAsync('vg', st).catch(function () {}); }
 
 // ---------------------------------------------------------------- what the AI sees
 function hex(c) {
@@ -80,8 +103,6 @@ function selection() {
   var s = figma.currentPage.selection;
   figma.ui.postMessage({ type: 'sel', n: s.length, name: s.length ? String(s[0].name).slice(0, 40) : '' });
 }
-figma.on('selectionchange', selection);
-figma.on('currentpagechange', selection);
 
 // ---------------------------------------------------------------- running the AI's code
 function text(v) {
@@ -124,13 +145,28 @@ async function http(m) {
   } catch (e) { return { net: true }; }
 }
 
-figma.ui.onmessage = async function (m) {
+async function message(m) {
+  if (m.type === 'window') { if (m.on) figma.ui.show(); else figma.ui.hide(); return; }
+  if (m.type === 'quit') return figma.closePlugin();
   if (m.type === 'size') return resize(m.h);
-  if (m.type === 'ready') return selection();
-  if (m.type === 'close') return figma.closePlugin();
+  if (m.type === 'fold') return fold(m.on, m.quiet);
+  if (m.type === 'pref') { st.pref = m.pref || {}; return save(); }
+  if (m.type === 'ready') { figma.ui.postMessage({ type: 'init', min: st.min, pref: st.pref }); return selection(); }
   if (!m.id) return;
   var r;
   try { r = m.type === 'context' ? await context() : m.type === 'run' ? await run(m.code) : m.type === 'http' ? await http(m) : {}; }
   catch (e) { r = { ok: false, result: 'Ошибка: ' + String(e && e.message || e), context: '' }; }
   figma.ui.postMessage({ type: 'reply', id: m.id, r: r });
-};
+}
+
+(async function () {
+  try { var old = await figma.clientStorage.getAsync('vg'); if (old) st = { min: !!old.min, at: old.at || {}, pref: old.pref || {} }; } catch (e) { /* first run */ }
+  if (figma.command === 'open') st.min = false;         // the VG button in the right panel: asked for the bar itself
+  face = st.min ? 'min' : 'bar';
+  placed = spot(face, SIZE[face].h);
+  figma.showUI(__html__, { width: SIZE[face].w, height: SIZE[face].h, title: 'VG', themeColors: true, visible: false, position: { x: placed.x, y: placed.y } });
+  figma.ui.onmessage = message;
+  figma.on('selectionchange', selection);
+  figma.on('currentpagechange', selection);
+  try { figma.root.setRelaunchData({ open: 'Спросить ИИ в этом файле' }); } catch (e) { /* view-only file */ }
+})();

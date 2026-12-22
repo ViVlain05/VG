@@ -15,13 +15,14 @@ const I = {
   file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>',
   spark: '<svg class="spark" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l1.6 6.1 6.1-2.4-4 5.1 5.1 3.3-6.3.4.4 6.5-2.9-5.8-2.9 5.8.4-6.5-6.3-.4 5.1-3.3-4-5.1 6.1 2.4z"/></svg>',
 };
-/* mirrors cc.py MODEL_LIST: Sonnet on top (default), Fable at the very bottom */
-const MODEL_GROUPS = [
-  ["Sonnet", [["claude-sonnet-5-5", "Sonnet 5.5", "по умолчанию"]]],
-  ["Opus", [["claude-opus-5-5", "Opus 5.5"], ["claude-opus-4-8", "Opus 4.8"], ["claude-opus-4-6", "Opus 4.6"]]],
-  ["Fable", [["claude-fable-5-2", "Fable 5.2", "самая мощная, быстрее всех тратит лимит"]]],
-];
-const MODELS = Object.fromEntries(MODEL_GROUPS.flatMap(([, l]) => l.map(([k, n]) => [k, n])));
+/* the list comes from the server (cc.py MODEL_LIST + app/cc_models.py: what Anthropic has now); this is only the first frame */
+let MODEL_GROUPS = [], MODELS = {};
+function setModels(list) {
+  const g = new Map();
+  for (const m of list || []) { const f = m.label.split(" ")[0]; if (!g.has(f)) g.set(f, []); g.get(f).push([m.key, m.label, m.note]); }
+  MODEL_GROUPS = [...g]; MODELS = Object.fromEntries((list || []).map(m => [m.key, m.label]));
+}
+setModels([{ key: "claude-sonnet-5-6", label: "Sonnet 5.6", note: "по умолчанию" }, { key: "claude-opus-5-6", label: "Opus 5.6" }]);
 /* the same levels as Claude Code (extra = xhigh); Ultra is a separate switch = Ultracode on top of any level (see cc.py) */
 const EFFORTS = { low: "low", medium: "medium", high: "high", extra: "extra", max: "max" };
 /* engines: Claude Code in Windows, or a local model on the Mac (MLX, gpt-oss) — no VPN, no VM, no limits */
@@ -349,7 +350,7 @@ function renderOpts() {
     $("modelName").textContent = info ? info.label + (info.installed ? "" : info.downloading ? ` · ${Math.floor(info.pct)}%` : " · не скачана") : lm;
     $("effortName").textContent = L_EFFORTS[(c && c.effort) || st.local_effort] || "medium";
   } else {
-    $("modelName").textContent = MODELS[(c && c.model) || st.model] || MODELS["claude-sonnet-5-5"];
+    $("modelName").textContent = MODELS[(c && c.model) || st.model] || Object.values(MODELS)[0];
     $("effortName").textContent = EFFORTS[(c && c.effort) || st.effort] || EFFORTS.high;
   }
   // device: «Авто» / Комп / Этот Mac (Settings → Устройства); a started chat shows where it lives
@@ -429,19 +430,21 @@ function openMenu(btn, html, onPick, at) {
   menuFor = btn; if (!at) btn.classList.add("open");
   // a small window (Dima, 2026-12-08): the menu never runs past the window — it gets the larger side and scrolls inside
   m.style.maxHeight = ""; m.style.overflowY = "auto";
-  let mh = m.offsetHeight; const mw = m.offsetWidth, H = window.innerHeight;
+  // the interface scale (zoom on <html>): rects and the window are in screen pixels, top / left are not
+  const k = m.getBoundingClientRect().width / m.offsetWidth > 1.02 || m.getBoundingClientRect().width / m.offsetWidth < 0.97 ? (parseFloat(document.documentElement.style.zoom) || 1) : 1;
+  let mh = m.offsetHeight; const mw = m.offsetWidth, H = window.innerHeight / k, W = window.innerWidth / k;
   if (at) {
     if (mh > H - 20) { m.style.maxHeight = (H - 20) + "px"; mh = H - 20; }
-    m.style.top = Math.max(10, Math.min(H - mh - 10, at.y + 2)) + "px";
-    m.style.left = Math.max(10, Math.min(window.innerWidth - mw - 10, at.x + 2)) + "px";
+    m.style.top = Math.max(10, Math.min(H - mh - 10, at.y / k + 2)) + "px";
+    m.style.left = Math.max(10, Math.min(W - mw - 10, at.x / k + 2)) + "px";
   } else {
-    const r = btn.getBoundingClientRect();
+    const q = btn.getBoundingClientRect(), r = { top: q.top / k, bottom: q.bottom / k, left: q.left / k };
     const above = r.top - 16, below = H - r.bottom - 16;
     const up = mh <= above || (mh > below && above > below);
     const room = up ? above : below;
     if (mh > room) { m.style.maxHeight = Math.max(120, room) + "px"; mh = Math.max(120, room); }
     m.style.top = (up ? r.top - mh - 6 : r.bottom + 6) + "px";
-    m.style.left = Math.max(10, Math.min(window.innerWidth - mw - 10, r.left)) + "px";
+    m.style.left = Math.max(10, Math.min(W - mw - 10, r.left)) + "px";
   }
   m.onclick = (e) => { const it = e.target.closest("[data-v]"); if (!it) return; closeMenu(); onPick(it.dataset.v); };
 }
@@ -653,9 +656,10 @@ function localModelMenu() {
     apply(await api("/api/settings", { model: v, chat: cur }));
   });
 }
-function modelMenu() {
+async function modelMenu() {
   if (engineOf(cur && chatOf(cur)) === "local") return localModelMenu();
   if (CLI_UI[engineOf(cur && chatOf(cur))]) return cliModelMenu(engineOf(cur && chatOf(cur)));
+  try { setModels((await api("/api/models")).model_list); } catch {}      // a model may have come out since the page opened
   const curV = (cur && chatOf(cur)?.model) || S.settings.model;
   const html = MODEL_GROUPS.map(([g, list], i) => (i ? '<div class="sep"></div>' : "") + `<div class="mh">${esc(g)}</div>` +
     list.map(([k, n, note]) => `<button class="mi${k === curV ? " on" : ""}" data-v="${k}"><span class="tx">${esc(n)}${note ? `<small>${esc(note)}</small>` : ""}</span>${I.ok}</button>`).join("")).join("");
@@ -670,8 +674,10 @@ function effortMenu() {
     return;
   }
   pickMenu($("effort"), EFFORTS, (c && c.effort) || S.settings.effort, "effort");
-  const m = $("menu");
+  const m = $("menu"), h0 = m.offsetHeight;
   m.insertAdjacentHTML("beforeend", `<div class="sep"></div><button class="mi ut${on ? " on" : ""}" data-u="1" title="Ultracode поверх любого уровня"><span class="tx">Ultra</span><span class="sw"><i></i></span></button>`);
+  if (menuFor && m.getBoundingClientRect().top < $("effort").getBoundingClientRect().top)      // it opened upwards: make room for the added row
+    m.style.top = Math.max(10, parseFloat(m.style.top) - (m.offsetHeight - h0)) + "px";
   const pick = m.onclick;
   m.onclick = async (e) => {
     const t = e.target.closest("[data-u]");
@@ -1184,6 +1190,7 @@ let pickedDefault = false;
 async function load() {
   try {
     const r = await api("/api/state");
+    if (r && r.model_list) setModels(r.model_list);
     apply(r);
     if (!pickedDefault && r && r.ok) {   // after a start: the first ready AI by priority (Settings → Персонализация)
       pickedDefault = true;

@@ -82,7 +82,7 @@ input.vgtop-name { border:0; outline:2px solid #4262ff; background:var(--pill); 
 @keyframes vgai { from { opacity:0; transform:translate(-50%, 10px); } }
 .vgai-log { max-height:min(46vh, 420px); overflow:auto; display:flex; flex-direction:column; gap:8px; padding:12px;
   background:var(--pill); border-radius:18px; box-shadow:var(--shadow); user-select:text; }
-.vgai-m { font-size:14.5px; line-height:1.45; white-space:pre-wrap; padding:9px 13px; border-radius:14px; max-width:88%; }
+.vgai-m { font-size:14.5px; line-height:1.45; white-space:pre-wrap; padding:calc(9px + var(--n,0em)) 13px calc(9px - var(--n,0em)); border-radius:14px; max-width:88%; }
 .vgai-m.user { align-self:flex-end; background:var(--onb); }
 .vgai-m.ai { align-self:flex-start; background:var(--hov); }
 .vgai-m.err { align-self:flex-start; background:#fde2e2; color:#b42318; }
@@ -151,10 +151,10 @@ input.vgtop-name { border:0; outline:2px solid #4262ff; background:var(--pill); 
 
 /* ✦ one-line bar */
 .vgai-box { display:flex; align-items:flex-end; gap:8px; padding:8px 8px 8px 8px; }
-.vgai-box textarea { flex:1; min-width:0; padding:7px 2px; line-height:21px; min-height:35px; overflow-y:hidden; overflow-x:hidden;
+.vgai-box textarea { flex:1; min-width:0; padding:calc(7px + var(--n,0em)) 2px calc(7px - var(--n,0em)); line-height:21px; min-height:35px; overflow-y:hidden; overflow-x:hidden;
   scrollbar-width:none; white-space:pre-wrap; word-break:break-word; }
 .vgai-box textarea::-webkit-scrollbar { display:none; }
-.vgai-chip span { max-width:190px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.vgai-chip span { position:relative; top:var(--n,0em); max-width:190px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .vgai-chip { height:35px; flex:none; }
 .vgai-mic { width:35px; height:35px; border-radius:11px; display:grid; place-items:center; color:var(--ink2) !important; flex:none; }
 .vgai-mic:hover { background:var(--hov) !important; color:var(--ink) !important; }
@@ -162,9 +162,12 @@ input.vgtop-name { border:0; outline:2px solid #4262ff; background:var(--pill); 
 .vgai-mic.wait { opacity:.5; }
 @keyframes vgrec { 50% { box-shadow:0 0 0 6px rgba(229,52,47,.18); } }
 .vgai-send { flex:none; width:35px; height:35px; }
-.vgai-menu { min-width:260px; max-height:min(60vh, 460px); bottom:44px; }
+.vgai-menu { min-width:320px; max-height:min(76vh, 600px); bottom:44px; }
+.vgai-menu .vgf-row { height:33px; padding:0 10px !important; } .vgai-menu .vgf-h { padding:7px 10px 4px; }
+.vgai-menu .vgf-row b, .vgai-menu .vgf-row small { position:relative; top:var(--n,0em); }
+.vgai-menu .vgf-hint { max-width:none; padding:6px 10px; }
 .vgai-levels { display:flex; gap:4px; padding:2px 6px 6px; flex-wrap:wrap; }
-.vgai-lv { padding:6px 10px !important; border-radius:8px; background:var(--hov) !important; font-size:13px !important; color:var(--ink) !important; }
+.vgai-lv { padding:calc(6px + var(--n,0em)) 10px calc(6px - var(--n,0em)) !important; line-height:1.35 !important; border-radius:8px; background:var(--hov) !important; font-size:13px !important; color:var(--ink) !important; }
 .vgai-lv.on { background:var(--onb) !important; color:var(--ont) !important; font-weight:600 !important; }
 .vgai-log { position:relative; padding-top:34px; }
 .vgai-new { position:absolute; top:8px; right:10px; font-size:12.5px !important; color:var(--ink2) !important; padding:3px 8px !important; border-radius:7px; }

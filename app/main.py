@@ -413,6 +413,11 @@ def main() -> None:
         @application.post("/api/debug/js")
         def _debug_js():
             return jsonify(result=WINDOW.evaluate_js((request.get_json(silent=True) or {}).get("js", "")))
+        @application.post("/api/debug/figbar")
+        def _debug_figbar():
+            from app import figma_bar
+            return jsonify(figma_bar.debug(request.get_json(silent=True) or {}))
+
         @application.post("/api/debug/cross")
         def _debug_cross():            # what a click on the window's cross does (macOS)
             from PyObjCTools import AppHelper

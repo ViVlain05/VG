@@ -22,7 +22,7 @@ import uuid
 from flask import Blueprint, Flask, jsonify, request
 from werkzeug.serving import make_server
 
-from .common import CACHE, HOME, STATIC, SUP, log, open_path, read_json, write_json
+from .common import CACHE, HOME, IS_WIN, STATIC, SUP, log, open_path, read_json, write_json
 
 bp = Blueprint("figma", __name__)
 PORT = 47616                                   # fixed: the plugin's manifest must name it
@@ -67,7 +67,7 @@ def conf() -> dict:
     with _lock:
         c = read_json(CONF, {}) or {}
         if not c.get("token"):
-            c = {"on": bool(c.get("on")), "token": secrets.token_urlsafe(24)}
+            c = {**c, "on": bool(c.get("on")), "token": secrets.token_urlsafe(24)}
             write_json(CONF, c)
             try:
                 CONF.chmod(0o600)
@@ -76,12 +76,17 @@ def conf() -> dict:
         return c
 
 
+def set_conf(**kw) -> None:
+    with _lock:
+        write_json(CONF, {**conf(), **kw})
+
+
 def install() -> None:
     """Write the plugin with this device's token. Runs on every start too, so a VG update updates the plugin."""
     c = conf()
     DEST.mkdir(parents=True, exist_ok=True)
     for n in FILES:
-        t = (SRC / n).read_text(encoding="utf-8").replace("__VG_TOKEN__", c["token"]).replace("__VG_PORT__", str(PORT))
+        t = (SRC / n).read_text(encoding="utf-8").replace("__VG_TOKEN__", c["token"]).replace("__VG_PORT__", str(PORT)).replace("/*__VG_BOOT__*/ ", "")
         p = DEST / n
         if not p.exists() or p.read_text(encoding="utf-8") != t:
             p.write_text(t, encoding="utf-8")
@@ -89,6 +94,63 @@ def install() -> None:
                 p.chmod(0o600)
             except OSError:
                 pass
+
+
+def bar_html(view: str) -> str:
+    """The same page as in the plugin, for VG's own panels over Figma (figma_bar.py). Never served over HTTP: it has the token."""
+    c = conf()
+    boot = {"view": view, "pref": c.get("pref") or {}}
+    return ((SRC / "ui.html").read_text(encoding="utf-8").replace("__VG_TOKEN__", c["token"]).replace("__VG_PORT__", str(PORT))
+            .replace("/*__VG_BOOT__*/", "window.VGBAR = " + json.dumps(boot).replace("</", "<\\/") + ";"))
+
+
+# ------------------------------------------------------------------ the invisible plugin in each open file («agent»)
+AGENT_POLL = 3.0                               # one long poll; silence for twice as long = the plugin was closed
+_agents: dict[str, dict] = {}
+_acv = threading.Condition()
+
+
+def _alive(a: dict) -> bool:
+    return bool(a["polling"] or a["wait"]) or time.time() - a["t"] < AGENT_POLL * 2
+
+
+def agents_alive() -> bool:
+    with _acv:
+        for k in [k for k, a in _agents.items() if not _alive(a)]:
+            _agents.pop(k)
+        return bool(_agents)
+
+
+def agent_now() -> dict | None:
+    """The plugin in the file on screen: running, visible, the last one that came into view."""
+    with _acv:
+        av = [a for a in _agents.values() if _alive(a) and a["vis"]]
+        return max(av, key=lambda a: a["seen"]) if av else None
+
+
+def agent_call(cmd: dict, timeout: float = 150) -> dict:
+    a = agent_now()
+    if a is None:
+        raise RuntimeError("Плагин в этом файле не запущен: Plugins → Development → VG")
+    cid = uuid.uuid4().hex[:8]
+    with _acv:
+        a["queue"].append({**cmd, "cid": cid})
+        a["wait"].add(cid)
+        _acv.notify_all()
+        ok = _acv.wait_for(lambda: cid in a["done"], timeout)
+        a["wait"].discard(cid)
+        r = a["done"].pop(cid, None)
+    if not ok:
+        raise RuntimeError("Figma не ответила")
+    return r or {}
+
+
+def quit_plugin() -> None:
+    a = agent_now()
+    if a:
+        with _acv:
+            a["queue"].append({"type": "quit", "cid": "q"})
+            _acv.notify_all()
 
 
 # ------------------------------------------------------------------ the plugin's own listener
@@ -155,10 +217,70 @@ def create_app() -> Flask:
     def ping():
         return jsonify(ok=True)
 
+    @app.post("/figma/agent")
+    def agent():
+        """The invisible plugin: tells what is selected and waits for work. overlay = False -> it shows its own window."""
+        from . import figma_bar
+        b = request.get_json(silent=True) or {}
+        if not figma_bar.available():
+            return jsonify(ok=True, overlay=False)
+        aid, now = str(b.get("id") or "")[:40], time.time()
+        with _acv:
+            a = _agents.get(aid)
+            new = a is None
+            if new:
+                a = _agents[aid] = {"id": aid, "queue": [], "done": {}, "wait": set(), "polling": 0, "seen": now, "vis": False,
+                                    "sel": None, "dark": None, "t": now}
+            vis = b.get("vis") != "hidden"
+            if vis and not a["vis"]:
+                a["seen"] = now
+            changed = new or (vis, b.get("sel"), b.get("dark")) != (a["vis"], a["sel"], a["dark"])
+            a.update(vis=vis, sel=b.get("sel"), dark=b.get("dark"), t=now)
+        if changed:
+            figma_bar.agent_changed(a, new)
+        with _acv:
+            a["polling"] += 1
+            try:
+                _acv.wait_for(lambda: bool(a["queue"]), 0.05 if b.get("quick") else AGENT_POLL)
+            finally:
+                a["polling"] -= 1
+                a["t"] = time.time()
+            cmds, a["queue"] = a["queue"], []
+        return jsonify(ok=True, overlay=True, cmds=cmds)
+
+    @app.post("/figma/agent/reply")
+    def agent_reply():
+        b = request.get_json(silent=True) or {}
+        with _acv:
+            a = _agents.get(str(b.get("id") or ""))
+            if a and b.get("cid") in a["wait"]:
+                a["done"][b["cid"]] = b.get("r") or {}
+                a["t"] = time.time()
+                _acv.notify_all()
+        return jsonify(ok=True)
+
+    @app.post("/figma/call")
+    def call():
+        """The bar over Figma -> the plugin in the file: {type: context | run, code}."""
+        b = request.get_json(silent=True) or {}
+        if b.get("type") not in ("context", "run"):
+            return jsonify(ok=False, error="?"), 400
+        try:
+            return jsonify(ok=True, r=agent_call({"type": b["type"], "code": str(b.get("code") or "")}))
+        except RuntimeError as e:
+            return jsonify(ok=False, error=str(e))
+
     @app.get("/figma/models")
     def models():
-        from . import board
-        return board.api_ai_models()
+        from . import board, ve
+        return jsonify({**board.api_ai_models().get_json(), "mic": not IS_WIN and bool(ve.mic_available())})
+
+    @app.post("/figma/mic/<any(start, stop, cancel):what>")
+    def mic(what):
+        """Voice input: VG records and transcribes, as for its own fields. macOS only: on Windows the page itself records,
+        and a plugin's window has no microphone."""
+        from . import ve
+        return {"start": ve.api_mic_start, "stop": ve.api_mic_stop, "cancel": ve.api_mic_cancel}[what]()
 
     @app.post("/figma/send")
     def send():

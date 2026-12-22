@@ -45,7 +45,7 @@ def test_plugin_js_parses():
     node = shutil.which("node") or shutil.which("node", path="/opt/homebrew/bin:/usr/local/bin")
     if not node:
         return
-    ui = re.search(r"<script>(.*)</script>", (figma.SRC / "ui.html").read_text(encoding="utf-8"), re.S).group(1)
+    ui = re.findall(r"<script>(.*?)</script>", (figma.SRC / "ui.html").read_text(encoding="utf-8"), re.S)[-1]
     for name, js in (("ui.js", ui), ("code.js", (figma.SRC / "code.js").read_text(encoding="utf-8"))):
         p = Path(TMP) / name
         p.write_text(js, encoding="utf-8")
@@ -72,6 +72,42 @@ def test_send_and_result():
         assert not p(chat="c1", result="x")["ok"]
     finally:
         cc.hidden_turn, cc.hidden_result = old
+
+
+def test_hidden_plugin():
+    """The bar over Figma <-> the invisible plugin: work goes out on its long poll, the answer comes back to the caller."""
+    import threading
+    from app import figma_bar
+    p = lambda path, **b: c.post(path, json=b, base_url=BASE, headers=TOK).json
+    assert p("/figma/agent", id="a1")["overlay"] is False                     # no VG window here -> the plugin shows its own
+    seen, old = [], (figma_bar.available, figma_bar.agent_changed)
+    figma_bar.available, figma_bar.agent_changed = (lambda: True), (lambda a, new: seen.append((a["id"], new, a["sel"])))
+    try:
+        assert "не запущен" in p("/figma/call", type="context")["error"]
+        r = p("/figma/agent", id="a1", sel={"n": 1, "name": "Button"}, dark=True, quick=True)
+        assert r["overlay"] and r["cmds"] == [] and seen == [("a1", True, {"n": 1, "name": "Button"})]
+        p("/figma/agent", id="a1", sel={"n": 1, "name": "Button"}, dark=True, quick=True)
+        assert len(seen) == 1                                                 # nothing new -> no redraw
+        box = {}
+        th = threading.Thread(target=lambda: box.update(p("/figma/call", type="run", code="return 1")))
+        th.start()
+        cmd = next(x for x in (p("/figma/agent", id="a1", dark=True)["cmds"] for _ in range(3)) if x)[0]
+        assert cmd["type"] == "run" and cmd["code"] == "return 1"
+        p("/figma/agent/reply", id="a1", cid=cmd["cid"], r={"ok": True, "result": "OK: 1"})
+        th.join(3)
+        assert box["r"]["result"] == "OK: 1"
+        assert p("/figma/call", type="quit")["ok"] is False                   # only context / run from the page
+        p("/figma/agent", id="a2", quick=True)                                # another file comes into view, the first one hides
+        p("/figma/agent", id="a1", vis="hidden", quick=True)
+        assert figma.agent_now()["id"] == "a2"
+        for a in figma._agents.values():
+            a["t"] -= 60
+        assert figma.agent_now() is None and not figma.agents_alive()         # closed plugins are forgotten
+        h = figma.bar_html("star")
+        assert '"view": "star"' in h and figma.conf()["token"] in h
+        assert c.get("/figma/bar", base_url=BASE, headers=TOK).status_code == 404   # the page with the token is never served
+    finally:
+        figma_bar.available, figma_bar.agent_changed = old
 
 
 def test_no_stale_answer():

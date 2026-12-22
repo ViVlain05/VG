@@ -173,6 +173,12 @@ def me_cached() -> dict:
     return (v or (0, {}))[1]
 
 
+def models() -> list[dict]:
+    """The Claude models the plan has now: [{id, name, ctx}] — from the server, as a guest or as its owner."""
+    d = _json(_g("/hub/models", timeout=60)) if connected() else _admin("/hub/models", timeout=60)
+    return d.get("models") or []
+
+
 def projects() -> list[dict]:
     return _json(_g("/hub/projects")).get("projects") or []
 
