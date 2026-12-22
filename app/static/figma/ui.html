@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<style>
+:root { --bg:var(--figma-color-bg,#1e1e1e); --bg2:var(--figma-color-bg-secondary,#2a2a2a); --tx:var(--figma-color-text,#f2f2f2); --mut:var(--figma-color-text-secondary,#9a9a9a); --bd:var(--figma-color-border,#3a3a3a); --err:var(--figma-color-text-danger,#ff7b72); }
+* { box-sizing:border-box; margin:0; }
+html,body { height:100%; }
+body { background:var(--bg); color:var(--tx); font:13px/1.45 Inter,-apple-system,"Segoe UI",sans-serif; display:flex; flex-direction:column; justify-content:flex-end; overflow:hidden; }
+#log { overflow:auto; padding:12px 14px 4px; display:flex; flex-direction:column; gap:8px; min-height:0; }
+#log { scrollbar-width:thin; scrollbar-color:var(--bd) transparent; }
+#log:empty { display:none; }
+.me { align-self:flex-end; background:var(--bg2); border-radius:12px; padding:7px 11px; max-width:85%; white-space:pre-wrap; overflow-wrap:anywhere; flex:none; }
+.ai { white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; flex:none; }
+.step { color:var(--mut); font-size:12px; flex:none; }
+.err { color:var(--err); overflow-wrap:anywhere; flex:none; }
+#bar { flex:none; margin:10px; border:1px solid var(--bd); background:var(--bg2); border-radius:14px; padding:8px 8px 8px 12px; }
+#bar:focus-within { border-color:var(--mut); }
+textarea { display:block; width:100%; height:22px; max-height:110px; resize:none; border:0; outline:0; background:none; color:inherit; font:inherit; font-size:14px; line-height:22px; padding:0; scrollbar-width:none; }
+textarea::placeholder { color:var(--mut); }
+.row { display:flex; align-items:center; gap:8px; margin-top:8px; height:30px; }
+#sel { flex:1; min-width:0; color:var(--mut); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#model { appearance:none; -webkit-appearance:none; border:0; background:none; color:var(--mut); font:inherit; font-size:12px; text-align:right; max-width:170px; cursor:pointer; outline-offset:2px; }
+button { border:0; font:inherit; cursor:pointer; color:inherit; background:none; }
+#new { color:var(--mut); font-size:12px; padding:4px 6px; }
+#new:hover,#model:hover { color:var(--tx); }
+#go { width:30px; height:30px; border-radius:50%; background:var(--tx); color:var(--bg); display:grid; place-items:center; flex:none; }
+#go:disabled { opacity:.35; cursor:default; }
+#go svg { width:16px; height:16px; }
+.hidden { display:none !important; }
+@keyframes p { 50% { opacity:.45; } }
+.live { animation:p 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion:reduce) { .live { animation:none; } }
+</style></head><body>
+<div id="log" aria-live="polite"></div>
+<div id="bar">
+  <textarea id="t" rows="1" placeholder="Что сделать в этом файле?" aria-label="Запрос"></textarea>
+  <div class="row"><span id="sel"></span><button id="new" class="hidden">Новый разговор</button><select id="model" aria-label="Модель"></select>
+    <button id="go" aria-label="Отправить" disabled></button></div>
+</div>
+<script>
+const URL_ = "http://localhost:__VG_PORT__/figma/", TOKEN = "__VG_TOKEN__", STEPS = 14;
+const $ = (i) => document.getElementById(i), log = $("log"), t = $("t"), go = $("go");
+const SEND = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg>';
+const STOP = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>';
+let chat = null, chatEngine = null, busy = null, online = false, hist = [], seq = 0, spare = false, note = "";
+const wait = {};
+
+/* the plugin's main thread */
+const post = (m) => parent.postMessage({ pluginMessage: m }, "*");
+const main = (type, x) => new Promise(r => { const id = ++seq; wait[id] = r; post({ type, id, ...x }); });
+onmessage = (e) => {
+  const m = e.data && e.data.pluginMessage;
+  if (!m) return;
+  if (m.type === "reply" && wait[m.id]) { wait[m.id](m.r); delete wait[m.id]; }
+  if (m.type === "sel") $("sel").textContent = !m.n ? "Ничего не выделено" : m.n === 1 ? "Выделено: " + m.name : "Выделено: " + m.n;
+};
+
+/* VG on this computer */
+async function api(path, body) {
+  const o = { method: body ? "POST" : "GET", headers: { "X-VG-Token": TOKEN, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined };
+  let txt = null;
+  if (!spare) try { txt = await (await fetch(URL_ + path, o)).text(); } catch { txt = null; }
+  if (txt === null) { const r = await main("http", { url: URL_ + path, ...o }); if (!r.net) { txt = r.text; spare = true; } }
+  if (txt === null) { spare = false; const e = new Error("VG не отвечает. Открой VG на этом компьютере"); e.net = true; throw e; }
+  let j; try { j = JSON.parse(txt); } catch { j = { ok: false, error: "VG ответил непонятно" }; }
+  if (!j.ok) throw new Error(j.error || "Не получилось");
+  return j;
+}
+
+function fit() {
+  t.style.height = "22px"; t.style.height = Math.min(110, t.scrollHeight) + "px";
+  const bar = $("bar").offsetHeight + 20;
+  log.style.maxHeight = "none";
+  const want = Math.min(340, bar + (log.childElementCount ? log.scrollHeight : 0));
+  log.style.maxHeight = (want - bar) + "px";
+  post({ type: "size", h: want });
+  log.scrollTop = log.scrollHeight;
+}
+function add(cls, text) { const d = document.createElement("div"); d.className = cls; d.textContent = text; log.append(d); fit(); return d; }
+function state() {
+  go.innerHTML = busy ? STOP : SEND; go.setAttribute("aria-label", busy ? "Остановить" : "Отправить");
+  go.disabled = !busy && (!t.value.trim() || !online);
+  $("new").classList.toggle("hidden", !log.childElementCount || !!busy);
+}
+const plain = (x) => x.replace(/\*\*|__|^#+ /gm, "").replace(/^[-*] /gm, "• ").replace(/`([^`]*)`/g, "$1").replace(/\n{3,}/g, "\n\n");
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+async function answer(job, live) {
+  let bad = 0;
+  for (;;) {
+    await sleep(900);
+    if (job.stop) return null;
+    let r;
+    try { r = await api("result?chat=" + encodeURIComponent(chat)); bad = 0; }
+    catch (e) { if (e.net && ++bad < 8) continue; throw e; }        // a short hiccup is not a failure
+    if (r.state === "done") return r;
+    if (r.state === "error") throw new Error(r.error);
+    live.textContent = note || r.why || "Думаю…";
+  }
+}
+
+async function ask(text) {
+  const job = busy = { stop: false };
+  add("me", text); t.value = ""; state();
+  const live = add("step live", "Смотрю на файл…");
+  const [engine, model] = $("model").value.split("|");
+  const said = []; note = "";
+  try {
+    if (chatEngine !== engine) chat = null;
+    const c = await main("context");
+    let msg = { text, context: c.context, image: c.image, history: hist.slice(-6).join("\n") };
+    for (let i = 0; ; i++) {
+      if (job.stop) break;
+      if (!note) live.textContent = "Думаю…";
+      chat = (await api("send", { ...msg, chat, engine, model })).chat; chatEngine = engine;
+      const r = await answer(job, live);
+      if (!r || job.stop) break;
+      if (r.say) said.push(plain(r.say));
+      if (!r.code) { if (!r.say) throw new Error("Пустой ответ — попробуй ещё раз"); live.remove(); add("ai", plain(r.say)); break; }
+      if (i >= STEPS) { add("step", "Остановился: слишком много шагов. Напиши «продолжай»."); break; }
+      note = r.say ? plain(r.say).split("\n")[0].slice(0, 150) : note; live.textContent = note || "Рисую…"; fit(); await sleep(30);
+      const x = await main("run", { code: r.code });
+      msg = { result: x.result, image: x.image };
+    }
+    if (job.stop) add("step", "Остановлено. Что уже нарисовано, осталось — отменить можно ⌘Z.");
+  } catch (e) { add("err", e.message); if (e.net) { online = false; hello(); } }
+  live.remove();
+  hist.push("Человек: " + text.slice(0, 500)); if (said.length) hist.push("Ты: " + said.join(" ").slice(0, 700));
+  busy = null; state(); fit(); t.focus();
+}
+
+async function hello() {
+  const was = $("model").value;
+  try {
+    const m = await api("models");
+    const s = $("model"); s.textContent = "";
+    for (const e of m.engines) for (const x of e.models) s.add(new Option(e.models.length > 1 || e.key === "claude" ? x.label : e.name, e.key + "|" + x.key, false, e === m.engines[0] && x.key === e.model));
+    if (was && [...s.options].some(o => o.value === was)) s.value = was;
+    online = m.engines.length > 0;
+    t.placeholder = online ? "Что сделать в этом файле?" : "Подключи ИИ в VG — и можно писать";
+  } catch (e) {
+    online = false; t.placeholder = e.net ? "Открой VG — плашка подключится сама" : e.message;
+  }
+  state();
+  if (!online) setTimeout(hello, 3000);
+}
+
+t.addEventListener("input", () => { fit(); state(); });
+t.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!busy && !go.disabled) ask(t.value.trim()); }
+  if (e.key === "Escape" && !t.value && !busy) post({ type: "close" });
+});
+go.onclick = () => { if (busy) busy.stop = true; else if (t.value.trim()) ask(t.value.trim()); };
+$("new").onclick = () => { chat = null; hist = []; log.textContent = ""; state(); fit(); t.focus(); };
+setInterval(() => { if (online && !busy) api("ping").catch(() => { online = false; hello(); }); }, 30000);
+state(); fit(); post({ type: "ready" }); hello(); t.focus();
+</script></body></html>

@@ -3,19 +3,23 @@
 (() => {
 /* Top bar (Dima, 2026-12-16): AI │ VE · AD · PH · TR. VE = monitoring + downloads in one line (VD is its result screen),
    AD = audio tools, PH = photo tools, TR alone. Hovering AD / PH lists their tools by full name. */
-const SECT = { ve: ["ve", "vd"], ad: ["gm", "vc", "snd", "vs"], ph: ["up", "img"], tr: ["tr"] };
-const FULL = { gm: "Transcribe", vc: "Voice Cleaner", snd: "Generation", vs: "VoiceSwap", up: "Upscale", img: "Generation" };
-const ORDER = ["cc", "ve", "vd", "gm", "vc", "snd", "vs", "up", "img", "tr"]
+const SECT = { tg: ["tg"], web: ["web"], sp: ["sp"], ve: ["ve", "vd"], ad: ["gm", "vc", "vs"], ph: ["up", "img"], tr: ["tr"] };   // SP = the board, left of AI
+const FULL = { gm: "Transcribe", vc: "Voice Cleaner", vs: "VoiceSwap", up: "Upscale", img: "Generation" };
+const ORDER = ["tg", "web", "sp", "cc", "ve", "vd", "gm", "vc", "vs", "up", "img", "tr"]
   .filter(k => document.getElementById("view-" + k));                        // left → right, used for the slide direction
-const KEYS = { "1": "ve", "2": "ve", "3": "gm", "4": "vs", "5": "cc", "6": "vc", "7": "tr", "8": "snd", "9": "img" };
+const KEYS = { "1": "ve", "2": "ve", "3": "gm", "4": "vs", "5": "cc", "6": "vc", "7": "tr", "9": "img" };
 const KEEP = { vd: "Ссылки и превью хранятся 3 месяца, даже если файл удалён", gm: "Текст и SRT хранятся 3 месяца", vs: "Хранится неделю · сами файлы не копируются",
   ve: "Только пути к папкам проектов · удалишь папку — пропадёт и отсюда", vc: "Очищенные файлы VC · сами файлы остаются на месте" };
-const NAMES = { vs: "VS", vd: "VD", gm: "GM", ve: "VE", vc: "VC", cc: "CC", img: "IMG", tr: "TR" };
+const NAMES = { tg: "TG", web: "WEB", sp: "SP", vs: "VS", vd: "VD", gm: "GM", ve: "VE", vc: "VC", cc: "CC", img: "IMG", tr: "TR" };
 const SUB = { vd: "загрузка", gm: "GM · расшифровка", vs: "VS · перевод" };
+const LEFT = ["tg", "web", "sp"];                 // the workspace group, left of AI
 const tabOf = (m) => (m === "cc" ? "ai" : Object.keys(SECT).find(s => SECT[s].includes(m)) || "ve");
 const $ = (id) => document.getElementById(id);
-const DEF_MODES = { cc: true, img: true, vd: true, ve: true, vc: false, gm: true, vs: true, tr: true };
+const DEF_MODES = { tg: true, web: true, sp: true, cc: true, img: true, vd: true, ve: true, vc: false, gm: true, vs: true, tr: true };
 const MMETA = {
+  tg: { name: "TG", title: "Telegram внутри VG — перетаскивай картинки на доску" },
+  web: { name: "WEB", title: "Браузер внутри VG — искать и перетаскивать на доску" },
+  sp: { name: "SP", title: "Доска — идеи, контент-план, материалы (как Miro)" },
   cc: { name: "CC / LAI", title: "Claude Code и локальная модель на Mac" },
   img: { name: "IMG", title: "Картинки FLUX на этом Mac" },
   vd: { name: "VD", title: "Загрузка видео" },
@@ -116,9 +120,10 @@ function syncTabs() {
   let any = false;
   for (const k of Object.keys(SECT)) {
     const b = $(k + "Tab"), t = secTarget(k);
-    b.classList.toggle("hidden", !t); if (t) { b.dataset.mode = t; any = true; }
+    b.classList.toggle("hidden", !t); if (t) { b.dataset.mode = t; if (!LEFT.includes(k)) any = true; }
   }
   $("modesSep").classList.toggle("hidden", !any || !VG.prefs.on("cc"));
+  $("modesSep0").classList.toggle("hidden", !LEFT.some(k => VG.prefs.on(k)) || !(any || VG.prefs.on("cc")));   // TG WEB SP │ AI │ tools
   document.querySelectorAll(".modes .m").forEach(b => b.classList.toggle("on", b.dataset.tab === s));
   Object.values(GROUPS).forEach(g => g.sub.classList.contains("open") && g.render());
   ORDER.forEach(k => document.body.classList.toggle("mode-" + k, k === m));   // CC: orange accents
@@ -156,7 +161,7 @@ VG.group = function (name, g) {           // g: {tab, sub, items() -> [{k, b, sm
   });
   window.addEventListener("resize", place);
 };
-const TIPS = { gm: "Расшифровка речи — текст и SRT (⌘3)", vc: "Чистый голос для подкаста (⌘6)", snd: "Звуки и музыка (⌘8)",
+const TIPS = { gm: "Расшифровка речи — текст и SRT (⌘3)", vc: "Чистый голос для подкаста (⌘6)",
   vs: "Перевод голоса RU ↔ EN (⌘4)", up: "Увеличение фото", img: "Генерация картинок (⌘9)" };
 let busyNow = {};
 for (const s of ["ad", "ph"]) VG.group(s, {
@@ -560,7 +565,7 @@ VG.prefs = {
     if (r && r.na) this.na = r.na;
   },
   na: [],                                  // modes this system can't run (Windows: IMG, LAI, VE, VC, VS)
-  order: { ai: ["claude", "lai", "grok", "codex"], ad: ["gm", "vc", "snd", "vs"], ph: ["up", "img"] },
+  order: { ai: ["claude", "lai", "grok", "codex"], ad: ["gm", "vc", "vs"], ph: ["up", "img"] },
   rank(g, k) { const i = (this.order[g] || []).indexOf(k === "local" ? "lai" : k); return i < 0 ? 99 : i; },
   async onBtn(ev) {
     const k = ev.currentTarget.dataset.k, act = ev.currentTarget.dataset.act;
@@ -696,7 +701,7 @@ VG.ccvpn = {
 /* ---------- jobs queue (button next to the gear): every heavy job, Mac and the home PC ---------- */
 VG.jobs = {
   items: [], open: false, _t: null,
-  MODE: { img: "PH", vs: "AD", gm: "AD", vc: "AD", snd: "AD", vd: "VE", ve: "VE", up: "PH" },
+  MODE: { img: "PH", vs: "AD", gm: "AD", vc: "AD", vd: "VE", ve: "VE", up: "PH" },
   async load() {
     try { const r = await VG.api("/api/jobs"); this.items = r.items || []; this.pc = r.pc || {}; this.free = r.free || {}; this.badge(r); VG.ccvpn.update(this.pc); if (this.open) this.render(); }
     catch {}
@@ -1027,6 +1032,39 @@ $("pair-go").onclick = () => VG.hub.go();
 $("pair-code").addEventListener("keydown", e => { if (e.key === "Enter") VG.hub.next(); });
 $("pair-name").addEventListener("keydown", e => { if (e.key === "Enter") VG.hub.go(); });
 
+/* ---------- Settings → Figma (app/figma.py): the bar inside the Figma app ---------- */
+VG.figma = {
+  d: {}, tm: null,
+  async load() {
+    const r = await VG.api("/api/figma").catch(() => null);
+    if (r && r.ok) { this.d = r; this.render(); }
+    clearTimeout(this.tm);                                  // while Settings are open: see the plugin come online
+    if (this.d.on && !$("settings").classList.contains("hidden")) this.tm = setTimeout(() => this.load(), 3000);
+  },
+  render() {
+    const d = this.d, live = d.on && d.seen !== null && d.seen < 90;
+    const st = !d.on ? "Плашка с ИИ прямо в Figma: видит выделенное и рисует в файле"
+      : d.error ? VG.esc(d.error) : live ? "Figma подключена"
+      : d.linked ? "Включено. Открой плашку в Figma: Plugins → Development → VG или ⌥⌘P" : "Осталось один раз добавить плагин в приложении Figma:";
+    const steps = d.on && !d.error && !live && !d.linked ? ["1. Открой любой файл в приложении Figma (не в браузере)",
+      "2. Меню Plugins → Development → Import plugin from manifest…", "3. Выбери файл manifest.json в папке «VG Figma»",
+      "4. Запуск: Plugins → Development → VG. Ещё раз — ⌥⌘P"].map(x => `<div class="ms">${x}</div>`).join("") : "";
+    const h = `<div class="mrow"><label class="tg" title="ИИ в Figma"><input type="checkbox" data-fg-sw${d.on ? " checked" : ""}><i></i></label>
+      <div class="mx"><div class="mn">Figma</div><div class="ms${d.error && d.on ? " err" : live ? " ok" : ""}">${st}</div>${steps}
+      <div class="mb">${d.on ? `<button class="btn ghost" data-fg-dir>Показать файл плагина</button>` : ""}</div></div></div>`;
+    if (h !== this.h) { this.h = h; $("set-figma").innerHTML = h; }
+  },
+};
+$("set-figma").addEventListener("click", e => {
+  if (e.target.closest("[data-fg-dir]")) VG.api("/api/figma/reveal", {}).catch(err => VG.toast(err.message));
+});
+$("set-figma").addEventListener("change", async e => {
+  if (!e.target.matches("[data-fg-sw]")) return;
+  const r = await VG.api("/api/figma", { on: e.target.checked }).catch(err => ({ ok: false, error: err.message }));
+  if (!r.ok) VG.toast(r.error || "Не получилось");
+  VG.figma.h = null; VG.figma.load();
+});
+
 /* ---------- Settings → «Доступы» (app/perms.py): a switch per macOS permission ---------- */
 VG.perms = {
   d: {}, hint: {},
@@ -1247,11 +1285,13 @@ VG.openSettings = async function () {
   VG.update.load();
   VG.devs.load();
   VG.hub.load();
+  VG.figma.load();
   VG.chats.load();
   VG.perms.hint = {};
   VG.perms.load();
   try {
     if (VG.modes.ve?.fillSettings) VG.modes.ve.fillSettings(await VG.api("/ve/api/settings"));
+    VG.modes.ve?.rescanSkills?.();
   } catch {}
 };
 

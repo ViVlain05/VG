@@ -17,9 +17,12 @@ from .common import BIN, HOME, IS_WIN, ROOT, SUP, SYS_PATH, exe, has_nvidia, log
 
 bp = Blueprint("prefs", __name__)
 
-MODES = ["cc", "img", "vd", "ve", "vc", "gm", "vs", "tr"]
+MODES = ["tg", "web", "sp", "cc", "img", "vd", "ve", "vc", "gm", "vs", "tr"]
 DEFAULT_ON = {m: m != "vc" for m in MODES}          # Voice Cleaner is hidden until the user turns it on
 META = {
+    "tg": {"name": "TG", "title": "Telegram внутри VG — перетаскивай картинки на доску", "group": "tools"},
+    "web": {"name": "WEB", "title": "Браузер внутри VG — искать и перетаскивать на доску", "group": "tools"},
+    "sp": {"name": "SP", "title": "Доска — идеи, контент-план, материалы (как Miro)", "group": "tools"},
     "cc": {"name": "CC / LAI", "title": "Claude Code и локальная модель на Mac", "group": "ai"},
     "img": {"name": "IMG", "title": "Картинки FLUX на этом Mac", "group": "ai"},
     "vd": {"name": "VD", "title": "Загрузка видео", "group": "tools"},
@@ -92,7 +95,8 @@ def load() -> dict:
             modes["cc"], eng["claude"] = True, True
     na = []
     if IS_WIN:                                # modes this PC can't run never show
-        na = [] if has_nvidia() else ["vs"]               # VS on Windows = CUDA only
+        na = [] if has_nvidia() else ["vs"]     # VS on Windows = CUDA only
+        na += ["tg", "web"]                     # web panes are native macOS views (app/panes.py)
         for k in na:
             if k in modes:
                 modes[k] = False
@@ -106,7 +110,7 @@ def load() -> dict:
 # Priority of the two top groups (Dima, 2026-12-06): the user drags them in Settings → Персонализация; the first one
 # that is on is the default (the AI a new chat starts with, the tool the tools button opens), menus follow this order.
 # 2026-12-16: the bar is AI │ VE · AD · PH · TR; AD (audio) and PH (photo) each have their own order, IMG moved to PH.
-ORDER_DEF = {"ai": ["claude", "lai", "grok", "codex"], "ad": ["gm", "vc", "snd", "vs"], "ph": ["up", "img"],
+ORDER_DEF = {"ai": ["claude", "lai", "grok", "codex"], "ad": ["gm", "vc", "vs"], "ph": ["up", "img"],
              "tools": ["vd", "ve", "tr", "vc", "gm", "vs"]}
 
 
@@ -654,6 +658,35 @@ def api_set():
     data = public()
     data["vc_needs_models"] = bool(data["modes"].get("vc") and not data["models"]["vc"]["installed"])
     return jsonify(data)
+
+
+# UI state the page keeps in localStorage (board theme, browser tabs, split…). pywebview's private mode wipes
+# localStorage every start and the page's port changes too — so it lives here, on disk (persist.js mirrors it).
+UI_F = SUP / "ui_state.json"
+_ui_lock = threading.Lock()
+
+
+@bp.get("/api/ui-state")
+def api_ui_get():
+    return jsonify(read_json(UI_F, {}) or {})
+
+
+@bp.post("/api/ui-state")
+def api_ui_set():
+    b = request.get_json(silent=True) or {}
+    if not isinstance(b, dict):
+        return jsonify(ok=False), 400
+    with _ui_lock:
+        cur = read_json(UI_F, {}) or {}
+        for k, v in list(b.items())[:500]:
+            k = str(k)[:120]
+            if v is None:
+                cur.pop(k, None)
+            elif isinstance(v, str) and len(v) <= 200_000:
+                cur[k] = v
+        UI_F.parent.mkdir(parents=True, exist_ok=True)
+        write_json(UI_F, cur)
+    return jsonify(ok=True)
 
 
 @bp.post("/api/prefs/models/<mode>/install")

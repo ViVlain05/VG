@@ -241,7 +241,40 @@ def run_info(url: str):
         log("[vd info-fail]", auth[:1], last_err)
         if "unsupported url" in last_err.lower():
             break
+        if _TT_RE.search(url) and "blocked" in last_err.lower():
+            break                                  # region block: cookies won't help
+    if _TT_RE.search(url):
+        try:
+            return _tiktok_mirror(url), []
+        except Exception as e:  # noqa: BLE001
+            log("[vd tiktok-mirror]", e)
     raise RuntimeError(_friendly(last_err))
+
+
+_TT_RE = re.compile(r"(^|\.|//)tiktok\.com/", re.I)
+
+
+def _tiktok_mirror(url: str) -> dict:
+    """TikTok blocks Russian IPs for many posts, but its CDN files still load. tikwm.com resolves the post to a direct
+    no-watermark mp4 link; yt-dlp then reads that link as a plain file."""
+    r = requests.get("https://www.tikwm.com/api/", params={"url": url, "hd": 1}, headers={"User-Agent": UA}, timeout=30)
+    d = (r.json() or {}).get("data") or {}
+    media = d.get("hdplay") or d.get("play")
+    if not media:
+        raise RuntimeError((r.json() or {}).get("msg") or "нет ссылки на видео")
+    if media.startswith("/"):
+        media = "https://www.tikwm.com" + media
+    p = subprocess.run([YTDLP, "-J", *BASE_ARGS, "--", media], capture_output=True, text=True, timeout=120, env=ENV)
+    if p.returncode != 0 or not p.stdout.strip():
+        raise RuntimeError(_error_text(p.stderr))
+    info = json.loads(p.stdout)
+    au = d.get("author") or {}
+    info.update(id=str(d.get("id") or info.get("id")), title=(d.get("title") or "").strip() or f"TikTok {d.get('id')}",
+                webpage_url=media, original_url=url, extractor_key="TikTok", extractor="tiktok",
+                uploader=au.get("nickname") or au.get("unique_id"), duration=d.get("duration") or info.get("duration"),
+                thumbnail=d.get("origin_cover") or d.get("cover"), thumbnails=None)
+    log("[vd tiktok-mirror] ok", d.get("id"))
+    return info
 
 
 # ---------------------------------------------------------------- formats
@@ -506,7 +539,10 @@ def _download(job_id: str) -> None:
     opt = job["option"]
     sec = job.get("section")
     seg = f" {section_name(sec['start'], sec['end'])}" if sec else ""
-    out_tmpl = str(DOWNLOAD_DIR / f"%(title).120B ({opt['label']}){seg}.%(ext)s")
+    name = "%(title).120B"
+    if info.get("direct"):                       # mirror link: yt-dlp only sees the CDN hash, use the real post title
+        name = re.sub(r'[\\/:*?"<>|%\x00-\x1f]+', " ", info["title"]).strip()[:100] or "video"
+    out_tmpl = str(DOWNLOAD_DIR / f"{name} ({opt['label']}){seg}.%(ext)s")
     path_file = SUP / f"path_{job_id}.txt"
     auth_args, auth_tmp = private_auth(info["auth"])
     args = [YTDLP, *BASE_ARGS, *auth_args,
@@ -638,7 +674,7 @@ def _download(job_id: str) -> None:
         job.update(state="done", percent=100, path=path, size=size, speed=None, eta=None)
         HIST.add({
             "id": job_id,
-            "url": info["url"],
+            "url": info.get("page") or info["url"],
             "title": info["title"],
             "thumb": _history_thumb(info.get("thumb_file")),
             "quality": opt["label"] + (f" · {opt['tag']}" if opt.get("tag") and opt["kind"] == "video" else "")
@@ -764,6 +800,8 @@ def api_info():
     title = re.sub(r"\s+", " ", title).strip()
     INFOS[token] = {
         "url": info.get("webpage_url") or info.get("original_url") or url,
+        "page": info.get("original_url") or url,
+        "direct": bool(info.get("direct")),
         "title": title,
         "auth": auth,
         "options": {o["key"]: o for o in opts},

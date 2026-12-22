@@ -1782,6 +1782,27 @@ def api_settings():
                    codex=st["codex"], llm=st, cut=cut_pub())
 
 
+_SK_SCAN = threading.Lock()
+
+
+@bp.post("/api/skills/rescan")
+def api_skills_rescan():
+    """Settings opened: re-read the skill list from Windows (only if it is already running), so new/updated skills show.
+    Fresh cache (<60 s) or a scan already going -> just the current list."""
+    from . import cc
+    err = None
+    ts = (read_json(cc.SKILLS, {}) or {}).get("ts") or 0
+    if time.time() - ts > 60 and _SK_SCAN.acquire(blocking=False):
+        try:
+            cc.skills_scan()
+        except Exception as e:  # noqa: BLE001  (Windows off, VPN gate…): keep the old list
+            err = str(e)
+        finally:
+            _SK_SCAN.release()
+    ts = (read_json(cc.SKILLS, {}) or {}).get("ts") or 0
+    return jsonify(ok=True, cut=cut_pub(), scan_ts=ts, error=err)
+
+
 def cut_pub() -> dict:
     items = _skill_items()
     names, seen = [], set()

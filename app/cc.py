@@ -1512,26 +1512,50 @@ def api_send():
 
 
 def hidden_turn(text: str, files: list[str] | None = None, model: str = "sonnet", effort: str = "low",
-                kind: str = "tr") -> str:
-    """One Claude Code turn for a tool (the translator, 2026-12-09) through the same routes as CC — the VM, the PC or
-    the owner's server for a paired device — with its VPN gates and per-actor limits. The chat is hidden from the CC
-    lists and removed a day later. Returns the chat id; poll hidden_result()."""
-    if not claude_ok():
+                kind: str = "tr", engine: str = "claude", cid: str | None = None, title: str = "Перевод") -> str:
+    """One AI turn for a tool (the translator 2026-12-09; the SP board's chat 2026-12-21, any engine) through the same
+    routes as CC — the VM, the PC or the owner's server for a paired device — with its VPN gates and per-actor limits.
+    The chat is hidden from the CC lists and removed a day later. `cid` = a follow-up in that hidden chat (same session).
+    Returns the chat id; poll hidden_result()."""
+    engine = engine if engine in ENGINES else "claude"
+    if engine == "claude" and not claude_ok():
         raise RuntimeError("Claude Code не подключён: шестерёнка → Сервер, или настрой Windows / комп")
+    if engine in CLI:
+        g = cli_mod(engine).public()
+        if not (g["installed"] and g["logged_in"]):
+            raise RuntimeError(f"{CLI[engine]['name']} не подключён: вкладка {CLI[engine]['tab']} → «Подключить»")
     s = load()
     now = time.time()
     s["chats"] = [c for c in s["chats"] if not (c.get("hidden") and now - (c.get("created") or 0) > 86400)]
     gst = guest()
-    if not gst and setup_owner_over():
+    if engine == "claude" and not gst and setup_owner_over():
         raise RuntimeError(setup_owner_over())
-    c = {"id": _id("c"), "title": "Перевод", "project": None, "cwd": HUB_PREFIX if gst else str(HOME), "engine": "claude",
-         "device": "hub" if gst else _pick_device("auto"), "model": model if model in MODELS else s["settings"]["model"],
-         "effort": effort if effort in EFFORTS else None, "ultra": False, "hidden": kind,
-         "created": now, "updated": now, "session_id": None, "status": "waiting_backend", "status_text": "", "run": None}
+    if engine == "local":
+        from . import local_llm
+        model = model if model in local_llm.CATALOG else s["settings"].get("local_model") or "gpt-oss-20b"
+        if model not in local_installed():
+            raise RuntimeError("Локальная модель ещё не скачана")
+        effort = effort if effort in local_llm.EFFORTS else "medium"
+    elif engine in CLI:
+        model = model if model in [m["key"] for m in cli_mod(engine).models()] else "default"
+        effort = effort if engine == "codex" and effort in ("low", "medium", "high") else None
+    else:
+        model = model if model in MODELS else s["settings"]["model"]
+        effort = effort if effort in EFFORTS else None
     msg = {"id": _id("m"), "role": "user", "text": text, "files": list(files or []), "ts": now}
-    c["pending"] = msg["id"]
-    s["chats"].append(c)
-    save_messages(c["id"], [msg])
+    c = _chat(s, cid) if cid else None
+    if c and c.get("hidden") == kind and engine_of(c) == engine and c.get("status") not in ("running", "waiting_backend"):
+        c.update(model=model, effort=effort, updated=now, status="waiting_backend", status_text="", pending=msg["id"])
+        msgs = messages(c["id"]) + [msg]
+    else:
+        c = {"id": _id("c"), "title": title, "project": None, "cwd": HUB_PREFIX if gst and engine == "claude" else str(HOME),
+             "engine": engine, "device": ("hub" if gst else _pick_device("auto")) if engine == "claude" else "mac",
+             "model": model, "effort": effort, "ultra": False, "hidden": kind,
+             "created": now, "updated": now, "session_id": None, "status": "waiting_backend", "status_text": "", "run": None}
+        c["pending"] = msg["id"]
+        s["chats"].append(c)
+        msgs = [msg]
+    save_messages(c["id"], msgs)
     save(s)
     start_turn(c["id"])
     return c["id"]
@@ -1554,7 +1578,9 @@ def hidden_result(cid: str) -> dict:
         return {"state": "waiting", "why": c.get("status_text") or "жду"}
     if st in ("running", "waiting_backend") or c.get("pending"):
         return {"state": "running", "why": (c.get("run") or {}).get("action") or ""}
-    ans = [m for m in messages(cid) if m.get("role") == "assistant" and (m.get("text") or "").strip()]
+    msgs = messages(cid)                                            # only what came after the last question: an older
+    last = max((i for i, m in enumerate(msgs) if m.get("role") == "user"), default=-1)     # answer is not this one
+    ans = [m for m in msgs[last + 1:] if m.get("role") == "assistant" and (m.get("text") or "").strip()]
     if not ans and time.time() - (c.get("updated") or 0) < 5:      # the status lands a moment before the message
         return {"state": "running", "why": ""}
     return {"state": "done", "text": ans[-1]["text"].strip() if ans else ""}

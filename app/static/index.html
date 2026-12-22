@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>VG</title>
 <link rel="stylesheet" href="/static/vg.css">
+<script src="/static/persist.js"></script>
 </head>
 <body>
   <header class="topbar">
@@ -25,6 +26,10 @@
     </button>
     <nav class="modes" id="modes">
       <span class="pill" id="pill"></span>
+      <button class="m sec" data-tab="tg" data-mode="tg" id="tgTab" title="Telegram внутри VG — перетаскивай картинки на доску"><b>TG</b><i class="dot"></i></button>
+      <button class="m sec" data-tab="web" data-mode="web" id="webTab" title="Браузер внутри VG"><b>WEB</b><i class="dot"></i></button>
+      <button class="m sec" data-tab="sp" data-mode="sp" id="spTab" title="Доска — идеи, контент-план, материалы"><b>SP</b><i class="dot"></i></button>
+      <i class="msep" id="modesSep0"></i>
       <button class="m cc on" data-tab="ai" data-mode="cc" id="aiTab" title="ИИ: CC — Claude Code · LAI — локальная модель (⌘5) · наведи — все"><b id="aiLabel">LAI</b><i class="dot"></i></button>
       <i class="msep" id="modesSep"></i>
       <button class="m sec" data-tab="ve" data-mode="ve" id="veTab" title="Монтаж и загрузка видео (⌘1)"><b>VE</b><i class="dot"></i></button>
@@ -62,6 +67,10 @@
   </aside>
 
   <div class="stage" id="stage">
+    <!-- ================= SP — доска (tldraw, app/static/board, исходники в board/) ================= -->
+    <section class="view" id="view-tg"><div class="pv" data-pane="tg"></div></section>
+      <section class="view" id="view-web"><div class="pv" data-pane="web"></div></section>
+      <section class="view" id="view-sp"><div class="sp-root" id="sp-root"></div><div class="sp-split hidden" id="sp-split"><i class="sp-div" id="sp-div"></i><div class="pv" id="sp-pv"></div></div></section>
     <!-- ================= VS ================= -->
     <section class="view" id="view-vs">
       <div class="wrap">
@@ -542,6 +551,9 @@
         <section class="sblock" data-tab="modes">
         <div class="shead">Режимы</div>
         <div class="scard"><div class="mlist" id="set-modes"></div></div>
+        <hr class="splug">
+        <div class="shead">Plugins</div>
+        <div class="scard"><div class="mlist" id="set-figma"></div></div>
         </section>
         <section class="sblock" id="set-veBlock" data-tab="ve"><div>
         <div class="shead">VE</div>
@@ -651,6 +663,9 @@
 <script src="/static/cc.js"></script>
 <script src="/static/img.js"></script>
 <script src="/static/img_edit.js"></script>
+<script src="/static/docview.js"></script>
+<script src="/static/panes.js"></script>
+<script src="/static/sp.js"></script>
 <script src="/static/intro.js"></script>
 <script src="/static/setup.js"></script>
 <script>VG.boot();</script>

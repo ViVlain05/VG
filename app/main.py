@@ -163,6 +163,47 @@ class Api:
         except Exception:
             return False
 
+    # --- web panes: Telegram / browser inside the window (app/panes.py, macOS)
+    def pane_show(self, name, rect, url=""):
+        from app import panes
+        return panes.show(str(name), rect or {}, str(url or ""))
+
+    def pane_place(self, name, rect):
+        from app import panes
+        panes.place(str(name), rect or {})
+        return True
+
+    def pane_hide(self, name=""):
+        from app import panes
+        panes.hide(str(name or ""))
+        return True
+
+    def pane_close(self, name):
+        from app import panes
+        panes.close(str(name))
+        return True
+
+    def pane_nav(self, name, what, url=""):
+        from app import panes
+        return panes.nav(str(name), str(what), str(url or ""))
+
+    def pane_state(self, name):
+        from app import panes
+        return panes.state(str(name))
+
+    def pane_blob(self, url):
+        from app import panes
+        return panes.blob_data(str(url or ""))
+
+    def pane_debug(self):
+        from app import panes
+        from app.common import SUP
+        return panes.debug_info() if (SUP / ".debug").exists() else {}
+
+    def panes_ok(self):
+        from app import panes
+        return panes.available()
+
     # --- VD
     def pick_cookies(self):
         if WINDOW is None:
@@ -272,6 +313,10 @@ def on_drop(e):
     try:
         files = (e.get("dataTransfer") or {}).get("files") or []
         paths = [f.get("pywebviewFullPath") for f in files if f.get("pywebviewFullPath")]
+        from app import drops
+        if any(drops.is_temp(p) for p in paths):   # screenshot thumbnail: copy before macOS deletes it
+            kept = [drops.keep(p) if drops.is_temp(p) else p for p in paths]
+            paths = [str(p) for p in kept if p]    # gone already -> the page's File fallback uploads it
         if paths and WINDOW is not None:
             WINDOW.evaluate_js(f"window.onNativeDrop && window.onNativeDrop({json.dumps(paths, ensure_ascii=False)})")
     except Exception as exc:  # pragma: no cover
@@ -330,6 +375,16 @@ def win_allow_mic(window) -> None:
 
 def bind(window):
     _dock_icon()
+    try:
+        from app import tray
+        tray.attach(window)
+    except Exception as exc:  # noqa: BLE001
+        print("tray failed", exc, flush=True)
+    try:
+        from app import panes
+        panes.attach(window)
+    except Exception as exc:  # noqa: BLE001
+        print("panes attach failed", exc, flush=True)
     if IS_WIN:
         win_allow_mic(window)
     try:
@@ -345,6 +400,9 @@ def main() -> None:
         from app import web_reader
         sys.exit(web_reader.main(sys.argv[sys.argv.index("--vg-web") + 1:]))
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
+    from app import tray
+    if tray.hand_over():                # VG is already running, maybe hidden in the tray: its window comes up instead
+        return
     port = _free_port()
     application = create_app()
     from app.common import SUP
@@ -355,6 +413,19 @@ def main() -> None:
         @application.post("/api/debug/js")
         def _debug_js():
             return jsonify(result=WINDOW.evaluate_js((request.get_json(silent=True) or {}).get("js", "")))
+        @application.post("/api/debug/cross")
+        def _debug_cross():            # what a click on the window's cross does (macOS)
+            from PyObjCTools import AppHelper
+            from app import tray
+            do = request.args.get("do")
+            if do == "quit":
+                tray.quit_app()
+            elif do == "terminate":
+                from AppKit import NSApplication
+                AppHelper.callAfter(NSApplication.sharedApplication().terminate_, None)
+            else:
+                AppHelper.callAfter(WINDOW.native.performClose_, None)
+            return jsonify(ok=True)
     server = make_server("127.0.0.1", port, application, threaded=True)
     threading.Thread(target=server.serve_forever, name="vg-http", daemon=True).start()
     start_updater()
@@ -366,6 +437,11 @@ def main() -> None:
             img_api.start()           # HIV-13: IMG API for the owner's Windows VM, Parallels network only
     except Exception as e:  # noqa: BLE001
         logging.getLogger("vg").warning("img_api: %s", e)
+    try:
+        from app import figma
+        figma.start()                 # the bar inside Figma, if connected (loopback only)
+    except Exception as e:  # noqa: BLE001
+        logging.getLogger("vg").warning("figma: %s", e)
     deadline = time.time() + 15
     while time.time() < deadline:
         try:
@@ -375,7 +451,8 @@ def main() -> None:
             time.sleep(0.1)
     WINDOW = webview.create_window("VG", f"http://127.0.0.1:{port}/", width=960, height=700,
                                    min_size=(780, 580), background_color="#0a0a0a", text_select=True,
-                                   js_api=Api())
+                                   js_api=Api(), hidden=(hidden := tray.start_hidden()))
+    tray.prepare(WINDOW, hidden, _dock_icon)
     webview.start(bind, WINDOW)
     shutdown_all()
     server.shutdown()

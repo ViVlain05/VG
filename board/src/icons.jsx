@@ -1,0 +1,68 @@
+/* VG's own icon set for the board (thick 1.9 line, round caps — the Miro-ish feel, drawn from scratch). */
+const P = {
+  sparkle: <path d="M12 2.5c.5 4.6 2.9 7 7.5 7.5v.1c-4.6.5-7 2.9-7.5 7.5h-.1c-.5-4.6-2.9-7-7.5-7.5v-.1c4.6-.5 7-2.9 7.5-7.5z" fill="currentColor" stroke="none" transform="translate(0 2)" />,
+  cursor: <path d="M5.2 3.6 19.6 10a.6.6 0 0 1-.05 1.12l-6.05 2.03a1 1 0 0 0-.63.63L10.84 19.8a.6.6 0 0 1-1.12.05L3.6 5.2a1.2 1.2 0 0 1 1.6-1.6z" fill="currentColor" stroke="currentColor" strokeWidth="1.2" />,
+  hand: <><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V12" /><path d="M11 11.5V4a1.5 1.5 0 0 1 3 0v7.5" /><path d="M14 11.5V5.5a1.5 1.5 0 0 1 3 0V14" /><path d="M17 9.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-1.6a6 6 0 0 1-4.6-2.2L4.3 14.6a1.6 1.6 0 0 1 2.5-2L8 14" /></>,
+  template: <><rect x="3.5" y="3.5" width="17" height="17" rx="2.5" /><path d="M3.5 9h17M9.5 9v11.5" /></>,
+  note: <><path d="M5.5 3.5h13a2 2 0 0 1 2 2v8.6a2 2 0 0 1-.6 1.4l-4.8 4.9a2 2 0 0 1-1.4.6H5.5a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2z" /><path d="M20.3 14H16a2 2 0 0 0-2 2v4.3" /></>,
+  text: <><path d="M5 6.5V4.5h14v2M12 4.5v15M9 19.5h6" /></>,
+  shapes: <><rect x="3.5" y="3.5" width="7" height="7" rx="1.2" /><circle cx="17" cy="7" r="3.5" /><path d="M7 14l3.6 6.2H3.4z" /><path d="M14.5 19.5l6-6M15.5 13.5h5v5" /></>,
+  pen: <><path d="M4 20c1.6-4 3.4-6.4 5.6-7.6M9.6 12.4 17.5 4.5a2.1 2.1 0 0 1 3 3l-7.9 7.9" /><path d="M9.6 12.4c1 .2 1.8 1 2 2" /><path d="M12.6 15.4c-1.1 1.6-3.5 3.2-8.6 4.6" /></>,
+  marker: <><path d="M14.5 4.5l5 5-7.5 7.5h-5v-5z" /><path d="M7 12l5 5M4 20.5h8" /></>,
+  eraser: <><path d="M8.5 20.5h11M4.7 14.3l8.6-8.6a2 2 0 0 1 2.8 0l3.2 3.2a2 2 0 0 1 0 2.8l-7.7 7.7a3.6 3.6 0 0 1-5.1 0l-1.8-1.8a2.3 2.3 0 0 1 0-3.3z" /><path d="M9 10l5.5 5.5" /></>,
+  laser: <><circle cx="8" cy="16" r="3" /><path d="M10.5 13.5 19 5M15 4.5h4.5V9" /><path d="M3.5 9.5l1.5.5M8 4l.5 1.5M3.5 20.5" /></>,
+  frame: <><path d="M7 3.5v17M17 3.5v17M3.5 7h17M3.5 17h17" /></>,
+  media: <><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" /><circle cx="9" cy="10" r="1.8" /><path d="M20.5 15.5l-4.5-4.5-8.5 8.5" /></>,
+  plus: <path d="M12 5v14M5 12h14" />,
+  undo: <><path d="M9 7.5 4.5 12 9 16.5" /><path d="M4.5 12h10a5 5 0 0 1 5 5v.5" /></>,
+  redo: <><path d="M15 7.5 19.5 12 15 16.5" /><path d="M19.5 12h-10a5 5 0 0 0-5 5v.5" /></>,
+  menu: <path d="M4.5 7h15M4.5 12h15M4.5 17h15" />,
+  play: <path d="M8 5.5v13l10-6.5z" fill="currentColor" />,
+  tg: <path d="M20.7 4.3 2.9 11.2c-1 .4-1 1.6.1 1.9l4.4 1.4 1.7 5.3c.2.7 1.1.9 1.6.4l2.5-2.3 4.6 3.4c.6.4 1.4.1 1.6-.6l3-14.7c.2-.9-.7-1.6-1.5-1.3zM9.6 14.1l-.4 3.6-1.3-4 9.1-6.2z" fill="currentColor" stroke="none" />,
+  globe: <><circle cx="12" cy="12" r="8.5" /><path d="M3.5 12h17M12 3.5c2.6 2.5 3.8 5.4 3.8 8.5s-1.2 6-3.8 8.5c-2.6-2.5-3.8-5.4-3.8-8.5s1.2-6 3.8-8.5z" /></>,
+  pause: <><rect x="7" y="5.5" width="3.5" height="13" rx="1" fill="currentColor" stroke="none" /><rect x="13.5" y="5.5" width="3.5" height="13" rx="1" fill="currentColor" stroke="none" /></>,
+  scissors: <><circle cx="6" cy="6.5" r="2.5" /><circle cx="6" cy="17.5" r="2.5" /><path d="M8 8.2 19.5 18M8 15.8 19.5 6" /></>,
+  open: <><path d="M14 4.5h5.5V10" /><path d="M19.5 4.5 11 13" /><path d="M17 13.5V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h5.5" /></>,
+  audio: <><path d="M9 18V5.5l11-2v12.5" /><circle cx="6.5" cy="18" r="2.5" /><circle cx="17.5" cy="16" r="2.5" /></>,
+  file: <><path d="M6 2.5h8l5 5V20a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 20V4a1.5 1.5 0 0 1 1-1.5z" /><path d="M14 2.5V7.5h5" /></>,
+  rect: <rect x="4" y="5.5" width="16" height="13" rx="1.5" />,
+  ellipse: <ellipse cx="12" cy="12" rx="8.5" ry="7" />,
+  triangle: <path d="M12 4.5l8.5 15h-17z" />,
+  diamond: <path d="M12 3.5l8.5 8.5-8.5 8.5L3.5 12z" />,
+  star: <path d="M12 3.8l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8z" />,
+  hexagon: <path d="M7.5 4.2h9L21 12l-4.5 7.8h-9L3 12z" />,
+  cloud: <path d="M7.5 18.5a4.5 4.5 0 0 1-.6-9 6 6 0 0 1 11.4 1.6 3.8 3.8 0 0 1-.8 7.4z" />,
+  heart: <path d="M12 20s-8-4.6-8-10.4A4.4 4.4 0 0 1 12 7a4.4 4.4 0 0 1 8 2.6C20 15.4 12 20 12 20z" />,
+  arrowShape: <path d="M3.5 9.5h10v-4l7 6.5-7 6.5v-4h-10z" />,
+  line: <path d="M5 19 19 5" />,
+  arrow: <><path d="M5 19 19 5" /><path d="M10 5h9v9" /></>,
+  down: <path d="M7 10l5 5 5-5" />,
+  send: <><path d="M12 19V5M6 11l6-6 6 6" /></>,
+  close: <path d="M6 6l12 12M18 6 6 18" />,
+  comment: <><path d="M4 18.5V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H8z" /><path d="M8.5 10.5h.01M12 10.5h.01M15.5 10.5h.01" strokeWidth="2.6" /></>,
+  table: <><rect x="3.5" y="4.5" width="17" height="15" rx="2" /><path d="M3.5 9.5h17M3.5 14.5h17M9.5 4.5v15" /></>,
+  timer: <><circle cx="12" cy="13.5" r="7" /><path d="M12 13.5V10M9.5 2.5h5" /></>,
+  vote: <><path d="M5 12l4.5 4.5L19 7" /></>,
+  link: <><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></>,
+  minus: <path d="M5 12h14" />,
+  fit: <><path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15" /></>,
+  check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
+  trash: <><path d="M4.5 6.5h15M9.5 6.5V4.5h5v2M6.5 6.5l1 13h9l1-13" /></>,
+  folder: <path d="M3.5 7a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />,
+  export: <><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5" /><path d="M5 13v5.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V13" /></>,
+  board: <><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" /><path d="M7.5 9h5M7.5 12.5h9M7.5 16h3" /></>,
+  edit: <><path d="M4.5 19.5h4l10-10a2.8 2.8 0 0 0-4-4l-10 10z" /></>,
+  sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4" /></>,
+  mic: <><rect x="9" y="3" width="6" height="11.5" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5v3.5" /></>,
+  stack:<><rect x="7" y="3.5" width="13.5" height="13.5" rx="2" /><path d="M4 7.5v11a2 2 0 0 0 2 2h11" /></>,
+  reel: <><rect x="7" y="3" width="10" height="18" rx="2" /><path d="M11 18.5h2" /></>,
+}
+
+export function Icon({ name, size = 22, sw = 1.9 }) {
+  return (
+    <svg className="vgi" viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor"
+      strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {P[name] || null}
+    </svg>
+  )
+}

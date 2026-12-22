@@ -386,6 +386,17 @@ function fillSettings(r) {
   if (r.cut) fillCut(r.cut, r.prompt);
 }
 const SKSRC = { user: "свой", project: "проект", app: "приложение", plugin: "плагин" };
+let skScan = 0;
+async function rescanSkills() {   // settings opened: re-read the skill list from Windows (if it is running)
+  if (Date.now() - skScan < 30000) return;
+  skScan = Date.now();
+  const st = G("set-skill"), was = st.textContent;
+  st.textContent = was.replace(/ · обновляю список…$/, "") + " · обновляю список…";
+  try {
+    const r = await api("/api/skills/rescan", {});
+    if (r && r.cut) fillCut(r.cut, null); else st.textContent = was;
+  } catch { st.textContent = was; skScan = 0; }
+}
 function fillCut(c, pr) {
   const sel = G("set-cutSkill"), sk = c.skill;
   let html = `<option value="">Авто${c.auto ? " · " + esc(c.auto) : " · не нашёл"}</option>`;
@@ -393,8 +404,9 @@ function fillCut(c, pr) {
   if (c.cut_skill && !(c.skills || []).some(x => x.name === c.cut_skill)) html += `<option value="${esc(c.cut_skill)}">${esc(c.cut_skill)}</option>`;
   sel.innerHTML = html; sel.value = c.cut_skill || "";
   G("set-skill").title = sk && sk.path ? sk.path : "";
-  G("set-skill").textContent = sk ? `${sk.name}${sk.auto ? " · найден сам" : ""} · живой из Windows`
-    : "скилл не найден — открой CC → ⚙ Скиллы, чтобы VG прочитал список из Windows";
+  const when = sk && sk.mtime ? new Date(sk.mtime * 1000).toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  G("set-skill").textContent = sk ? `${sk.name}${sk.auto ? " · найден сам" : ""} · живой из Windows${when ? " · изменён " + when : ""}`
+    : "скилл не найден — включи Windows и открой настройки ещё раз";
   if (pr) G("set-prompt").textContent = pr ? (sk ? "запасной промпт (для Codex): " : "промпт: ") + (pr.ready ? "готов · " : "пустой · ") + short(pr.path) : "";
   G("set-cutModel").value = c.cut_model; G("set-cutEffort").value = c.cut_effort;
   const es = G("set-cutEngine");
@@ -494,7 +506,7 @@ function renderHistory(box, items) {
 }
 
 VG.modes.ve = {
-  init, onKey, renderHistory, openSettings, fillSettings, refresh, layout,
+  init, onKey, renderHistory, openSettings, fillSettings, rescanSkills, refresh, layout,
   ibarRefresh: () => ibarUpd(),
   prefill(s) { const t = $("text"); t.value = s || ""; autosize(); setTimeout(() => { t.focus(); t.select(); }, 140); },
   onDrop(paths) { VG.veTasks.addInputs(paths); setMsg("Теперь напиши, что сделать: «синхронизируй», «нарежь на 3 части», «прогони через Topaz»…", "soft"); },

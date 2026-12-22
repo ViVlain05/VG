@@ -297,6 +297,11 @@ def _spawn_win(cmd: list, env: dict) -> None:
 def restart() -> None:
     """Open VG again once this process is gone, then close the window (main() shuts everything down)."""
     ST.update(state="restarting", msg="Перезапускаю VG…")
+    try:
+        from . import tray
+        tray.remember_hidden()       # working in the background: come back the same way
+    except Exception:  # noqa: BLE001
+        pass
     if sys.platform == "win32":
         _spawn_win(*relaunch_cmd())
     else:

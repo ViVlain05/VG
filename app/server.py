@@ -36,7 +36,13 @@ def create_app() -> Flask:
     app.register_blueprint(devices.bp)
     app.register_blueprint(perms.bp)
     app.register_blueprint(hub.bp)
-    from . import bridge              # Claude on the server, hands on this computer
+    from . import board               # SP — the board (tldraw)
+    app.register_blueprint(board.bp)
+    from . import figma               # the bar inside Figma (its own listener starts in main.py)
+    app.register_blueprint(figma.bp)
+    from . import tray                # «VG is already open»: a second start shows this window
+    app.register_blueprint(tray.bp)
+    from . import bridge             # Claude on the server, hands on this computer
     app.register_blueprint(bridge.bp)
     from . import sync                # the working folder: a folder here mirrors ~/sync on the server
     app.register_blueprint(sync.bp)
@@ -186,6 +192,11 @@ def shutdown_all() -> None:
     try:
         from . import img_api
         img_api.stop()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from . import figma
+        figma.stop()
     except Exception:  # noqa: BLE001
         pass
     try:

@@ -14,3 +14,7 @@ helpers/vgmic/build/
 *cookies*.txt
 img_vm_api.json
 *.env
+.ace-step/
+
+# SP board sources: only the built bundle (app/static/board) ships
+board/node_modules/

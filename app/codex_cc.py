@@ -74,6 +74,9 @@ def logged_in_cached() -> bool:
     return _st["v"] if _st["v"] is not None else AUTH.exists()
 
 
+EFFORTS = ("low", "medium", "high")
+
+
 def models() -> list[dict]:
     return [dict(m) for m in MODELS]
 
@@ -123,6 +126,8 @@ def set_api_key(key: str) -> None:
 def build_command(chat: dict) -> list[str]:
     b = binary() or "codex"
     model = ["-m", chat["model"]] if chat.get("model") and chat["model"] != "default" else []
+    if chat.get("effort") in EFFORTS:            # SP board picks the GPT reasoning level (CC chats keep effort None)
+        model += ["-c", f'model_reasoning_effort="{chat["effort"]}"']
     if chat.get("session_id"):
         return [b, "exec", "resume", "--json", "--skip-git-repo-check", *SANDBOX, *model, chat["session_id"], "-"]
     cwd = ["-C", chat["cwd"]] if chat.get("cwd") and Path(chat["cwd"]).is_dir() else []

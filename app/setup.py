@@ -943,6 +943,8 @@ def api_modes():
             engines[m["eng"]] = True
     if not any(modes.values()):
         return jsonify(ok=False, error="Выбери хотя бы один режим"), 400
+    for k in ("sp", "tg", "web"):                  # the workspace needs no downloads: on from the start (prefs hides
+        modes[k] = True                               # Telegram / browser on Windows)
     modes["tr"] = "tr" in chosen or engines.get("claude", False)   # fast lane needs nothing; detailed = Claude Code
     prefs.save(modes)
     prefs.save_engines(engines)

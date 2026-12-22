@@ -88,6 +88,36 @@ def save_bytes(raw: bytes, name: str = "image") -> Path:
     return p
 
 
+TEMP_MARKS = ("/TemporaryItems/", "screencaptureui", "/var/folders/")
+
+
+def is_temp(path: str) -> bool:
+    """The macOS screenshot / screen-recording thumbnail (and similar file promises) hands over a file in a temp folder
+    that is deleted a moment after the drop -> a «?» chip (2026-12-21)."""
+    return any(m in str(path) for m in TEMP_MARKS)
+
+
+def keep(path: str, wait: float = 0.4) -> Path | None:
+    """Copy a temp dropped file into drops/<date>/ right away. None = it never showed up / is already gone."""
+    p = Path(path)
+    end = time.time() + wait
+    while not (p.is_file() and p.stat().st_size > 0):           # a file promise may be written a moment after the drop
+        if time.time() > end:
+            return None
+        time.sleep(0.1)
+    try:
+        if sniff(p.read_bytes()[:16]):
+            return save_bytes(p.read_bytes(), p.name)
+        day = DROPS / time.strftime("%Y-%m-%d")
+        day.mkdir(parents=True, exist_ok=True)
+        dst = day / f"{time.strftime('%H%M%S')}_{uuid.uuid4().hex[:4]}_{p.name[-80:]}"
+        shutil.copy2(p, dst)
+        return dst
+    except (OSError, ValueError) as e:
+        log("[drops] keep failed", path, e)
+        return None
+
+
 def from_data_url(data: str, name: str = "image") -> Path:
     m = re.match(r"^data:([\w.+/-]*);base64,(.+)$", str(data or ""), re.S)
     if not m:

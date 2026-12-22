@@ -1,0 +1,14 @@
+{
+  "name": "VG",
+  "id": "vg-local-assistant",
+  "api": "1.0.0",
+  "main": "code.js",
+  "ui": "ui.html",
+  "editorType": ["figma"],
+  "networkAccess": {
+    "allowedDomains": ["none"],
+    "devAllowedDomains": ["http://localhost:__VG_PORT__"],
+    "reasoning": "Talks only to the VG app on this computer"
+  },
+  "relaunchButtons": [{ "command": "open", "name": "VG" }]
+}
