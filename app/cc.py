@@ -1539,6 +1539,9 @@ def api_send():
     return jsonify(ok=True, chat=c, messages=msgs_out(c, msgs), **public(s))
 
 
+HIDDEN_KEEP = {"figma": 30 * 86400}       # kinds with their own list of chats: a month after the last turn, not a day
+
+
 def hidden_turn(text: str, files: list[str] | None = None, model: str = "sonnet", effort: str = "low",
                 kind: str = "tr", engine: str = "claude", cid: str | None = None, title: str = "Перевод") -> str:
     """One AI turn for a tool (the translator 2026-12-09; the SP board's chat 2026-12-21, any engine) through the same
@@ -1554,7 +1557,8 @@ def hidden_turn(text: str, files: list[str] | None = None, model: str = "sonnet"
             raise RuntimeError(f"{CLI[engine]['name']} не подключён: вкладка {CLI[engine]['tab']} → «Подключить»")
     s = load()
     now = time.time()
-    s["chats"] = [c for c in s["chats"] if not (c.get("hidden") and now - (c.get("created") or 0) > 86400)]
+    s["chats"] = [c for c in s["chats"] if not c.get("hidden") or now - (
+        c.get("updated") or 0 if c["hidden"] in HIDDEN_KEEP else c.get("created") or 0) < HIDDEN_KEEP.get(c["hidden"], 86400)]
     gst = guest()
     if engine == "claude" and not gst and setup_owner_over():
         raise RuntimeError(setup_owner_over())
@@ -1594,6 +1598,58 @@ def setup_owner_over() -> str | None:
     return owner_over() if setup.owner() else None
 
 
+def compact_chat(s: dict, c: dict) -> list[dict]:
+    """«Сжать контекст»: Claude Code's own /compact as this chat's next turn. Returns the messages; ValueError = why not."""
+    if engine_of(c) != "claude" or not c.get("session_id"):
+        raise ValueError("Сжимать пока нечего")
+    if c.get("status") in ("running", "question") or c.get("pending"):
+        raise ValueError("Дождись, пока Claude закончит ход")
+    now = time.time()
+    msgs = messages(c["id"])
+    m = {"id": _id("m"), "role": "user", "text": "/compact", "files": [], "ts": now, "kind": "compact"}
+    msgs.append(m)
+    save_messages(c["id"], msgs)
+    c.update(pending=m["id"], compacting=True, updated=now, status="waiting_backend", status_text=_waiting(c))
+    save(s)
+    if AUTO_RUN:
+        start_turn(c["id"])
+    return msgs
+
+
+def hidden_compact(cid: str) -> None:
+    """The same for a hidden_turn chat (the bar in Figma); poll hidden_result() until it is done."""
+    s = load()
+    c = _chat(s, cid)
+    if not c or not c.get("hidden"):
+        raise ValueError("Сжимать пока нечего")
+    compact_chat(s, c)
+
+
+def hidden_drop(cid: str) -> None:
+    """Delete a hidden chat with its Claude session (a chat deleted in the Figma bar). A running one stays till it expires."""
+    s = load()
+    c = _chat(s, cid)
+    if not c or not c.get("hidden") or c.get("status") in ("running", "question") or c.get("pending"):
+        return
+    queue_ops(_drop_chats(s, {cid}), "delete")
+    save(s)
+
+
+def limits_view() -> dict:
+    """The plan bars as in CC's side panel: a paired device sees its own share, the owner his own."""
+    lim = guest_limits() if guest() else owner_limits()
+    return {k: {"pct": v.get("pct"), "resets": v.get("resets")} for k, v in lim.items() if k in ("five_hour", "seven_day") and isinstance(v, dict)}
+
+
+def hidden_ctx(cid: str | None) -> dict | None:
+    """How full a hidden chat's context is: {used, window, pct[, compacted]}; live while a turn runs."""
+    c = _chat(load(), cid) if cid else None
+    if not c:
+        return None
+    live = (c.get("run") or {}).get("ctx") or {}
+    return live if live.get("used") else c.get("ctx") or None
+
+
 def hidden_result(cid: str) -> dict:
     """{state: running|done|error|waiting, text, error, why} of a hidden_turn chat."""
     c = _chat(load(), cid)
@@ -1608,6 +1664,8 @@ def hidden_result(cid: str) -> dict:
         return {"state": "running", "why": (c.get("run") or {}).get("action") or ""}
     msgs = messages(cid)                                            # only what came after the last question: an older
     last = max((i for i, m in enumerate(msgs) if m.get("role") == "user"), default=-1)     # answer is not this one
+    if last >= 0 and msgs[last].get("kind") == "compact":          # «Сжать» has no answer to wait for
+        return {"state": "done", "text": ""}
     ans = [m for m in msgs[last + 1:] if m.get("role") == "assistant" and (m.get("text") or "").strip()]
     if not ans and time.time() - (c.get("updated") or 0) < 5:      # the status lands a moment before the message
         return {"state": "running", "why": ""}
@@ -1689,19 +1747,10 @@ def api_chat_action(cid, action):
             continue_turn(cid)
         return jsonify(ok=True, chat=c, messages=msgs_out(c, msgs), **public(s))
     elif action == "compact":      # the load signal's «Сжать»: Claude Code's own /compact on this chat's session
-        if engine_of(c) != "claude" or not c.get("session_id"):
-            return jsonify(ok=False, error="Сжимать пока нечего")
-        if c.get("status") in ("running", "question") or c.get("pending"):
-            return jsonify(ok=False, error="Дождись, пока Claude закончит ход")
-        now = time.time()
-        msgs = messages(cid)
-        m = {"id": _id("m"), "role": "user", "text": "/compact", "files": [], "ts": now, "kind": "compact"}
-        msgs.append(m)
-        save_messages(cid, msgs)
-        c.update(pending=m["id"], compacting=True, updated=now, status="waiting_backend", status_text=_waiting(c))
-        save(s)
-        if AUTO_RUN:
-            start_turn(cid)
+        try:
+            msgs = compact_chat(s, c)
+        except ValueError as e:
+            return jsonify(ok=False, error=str(e))
         return jsonify(ok=True, chat=c, messages=msgs_out(c, msgs), **public(s))
     elif action == "answer":       # the user's picks for Claude's AskUserQuestion -> next turn of the same session
         q = c.get("question") or {}

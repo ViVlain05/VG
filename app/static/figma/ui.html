@@ -3,9 +3,9 @@
 <script>/*__VG_BOOT__*/ if (window.VGBAR) document.documentElement.classList.add("ov", VGBAR.view);</script>
 <style>
 /* the look of ✦ on VG's board (board/src/board.css): white pills, soft shadows; the dark set follows Figma's theme */
-:root { --canvas:#f2f2f2; --pill:#fff; --ink:#1d1d1f; --ink2:#6b6b70; --hov:#f1f1f3; --onb:#eef0ff; --ont:#2b3cf0; --line:#ececef; --go:#1d1d1f; --goi:#fff; --errb:#fde2e2; --err:#b42318;
+:root { --canvas:#f2f2f2; --pill:#fff; --ink:#1d1d1f; --ink2:#6b6b70; --hov:#f1f1f3; --onb:#eef0ff; --ont:#2b3cf0; --line:#ececef; --go:#1d1d1f; --goi:#fff; --errb:#fde2e2; --err:#b42318; --act:#0d99ff; --s1:#2f9e58; --s2:#c98a12; --s3:#e0453c;
   --shadow:0 1px 2px rgba(0,0,0,.06), 0 4px 14px rgba(0,0,0,.08); }
-html.figma-dark { --canvas:#1b1b1d; --pill:#232326; --ink:#f2f2f4; --ink2:#a0a0a8; --hov:#2e2e33; --onb:#30345a; --ont:#a9b4ff; --line:#34343a; --go:#f2f2f4; --goi:#111; --errb:#43211f; --err:#ffb4ab;
+html.figma-dark { --canvas:#1b1b1d; --pill:#232326; --ink:#f2f2f4; --ink2:#a0a0a8; --hov:#2e2e33; --onb:#30345a; --ont:#a9b4ff; --line:#34343a; --go:#f2f2f4; --goi:#111; --errb:#43211f; --err:#ffb4ab; --act:#0c8ce9; --s1:#7fd49a; --s2:#f0c060; --s3:#ff6b6b;
   --shadow:0 1px 2px rgba(0,0,0,.4), 0 6px 18px rgba(0,0,0,.35); }
 * { box-sizing:border-box; margin:0; }
 html,body { height:100%; }
@@ -15,7 +15,15 @@ button:focus-visible { outline:2px solid var(--ont); outline-offset:1px; }
 svg { display:block; fill:none; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; }
 /* --n: how high this font's letters sit in their line, in em (measured in JS) — everything next to an icon goes down by it */
 #wrap { position:absolute; left:10px; right:10px; bottom:10px; display:flex; flex-direction:column; gap:8px; }
-#log { position:relative; overflow:auto; display:flex; flex-direction:column; gap:8px; padding:34px 12px 12px; background:var(--pill); border-radius:18px; box-shadow:var(--shadow); user-select:text; scrollbar-width:thin; scrollbar-color:var(--line) transparent; }
+#log { position:relative; overflow:auto; display:flex; flex-direction:column; gap:8px; padding:34px 12px 12px; background:var(--pill); border-radius:18px; box-shadow:var(--shadow); user-select:text; }
+#new + .m { margin-top:auto; }                                   /* a chat pulled taller than its text: the text stays at the bottom */
+/* only the -webkit- way: with «always show scroll bars» macOS draws a white track otherwise, and scrollbar-width / -color switch this off */
+::-webkit-scrollbar { width:10px; } ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background:transparent; }
+::-webkit-scrollbar-thumb { background:var(--line); border-radius:9px; border:3px solid transparent; background-clip:padding-box; } ::-webkit-scrollbar-thumb:hover { background-color:var(--ink2); }
+textarea::-webkit-scrollbar { display:none; }
+/* pull it up: a taller chat; a double click gives the usual height back */
+#grip { flex:none; height:16px; margin-bottom:-24px; z-index:3; cursor:ns-resize; display:grid; place-items:center; touch-action:none; margin-left:90px; margin-right:90px; }
+#grip::before { content:""; width:38px; height:4px; border-radius:9px; background:var(--ink2); opacity:.35; transition:opacity .15s, width .15s; } #grip:hover::before, #grip.on::before { opacity:.9; width:52px; }
 #new { position:absolute; top:8px; right:10px; font-size:12.5px; color:var(--ink2); padding:3px 8px; border-radius:7px; }
 #new:hover { background:var(--hov); }
 .m { white-space:pre-wrap; overflow-wrap:anywhere; padding:calc(9px + var(--n,0em)) 13px calc(9px - var(--n,0em)); border-radius:14px; max-width:88%; flex:none; align-self:flex-start; background:var(--hov); }
@@ -32,15 +40,15 @@ textarea { flex:1; min-width:0; border:0; outline:0; resize:none; background:non
 textarea::placeholder { color:var(--ink2); }
 .ib { width:35px; height:35px; border-radius:11px; display:grid; place-items:center; flex:none; color:var(--ink2); }
 .ib:hover { background:var(--hov); color:var(--ink); }
-#star { color:#1d1d1f; background:#fde047; }
+#star { color:#fff; background:var(--act); }          /* like Figma's own active tool */
 #star svg { width:23px; height:23px; }
 #mic.rec { background:#e5342f; color:#fff; animation:rec 1.2s ease-in-out infinite; } #mic.wait { opacity:.5; }
 @keyframes rec { 50% { box-shadow:0 0 0 5px rgba(229,52,47,.18); } }
 #go { background:var(--go); color:var(--goi); } #go:disabled { opacity:.25; cursor:default; }
-#chip { display:inline-flex; align-items:center; gap:4px; height:35px; padding:0 8px 0 11px; border-radius:9px; background:var(--hov); font-size:13px; font-weight:550; flex:none; max-width:190px; }
-#chip span { position:relative; top:var(--n,0em); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-#chip:hover,#chip.on { background:var(--onb); }
-#menu { position:absolute; left:43px; bottom:59px; width:320px; overflow:auto; background:var(--pill); border-radius:14px; box-shadow:var(--shadow), 0 0 0 1px var(--line); padding:6px; z-index:5; scrollbar-width:thin; scrollbar-color:var(--line) transparent; animation:fly .14s ease-out; }
+#brg.on { background:var(--hov); color:var(--ink); } #sp { display:none; flex:1; align-self:stretch; }
+/* a text of more than one line takes the whole width, the buttons go under it */
+#box.two { flex-wrap:wrap; row-gap:3px; } #box.two #sp { display:block; } #box.two textarea { order:-1; flex:0 0 100%; padding-left:7px; padding-right:7px; }
+#menu,#load { position:absolute; left:43px; bottom:59px; width:330px; overflow:auto; background:var(--pill); border-radius:14px; box-shadow:var(--shadow), 0 0 0 1px var(--line); padding:6px; z-index:5; animation:fly .14s ease-out; }
 @keyframes fly { from { transform:translateY(6px); } }
 .h { font-size:12.5px; font-weight:600; color:var(--ink2); padding:7px 10px 4px; }
 .r { display:flex; align-items:center; gap:8px; width:100%; height:33px; padding:0 10px; border-radius:9px; text-align:left; font-size:14.5px; line-height:1.25; }
@@ -48,46 +56,72 @@ textarea::placeholder { color:var(--ink2); }
 .sep { display:block; height:1px; background:var(--line); margin:5px 6px; }
 .lv { display:flex; gap:4px; padding:2px 6px 6px; flex-wrap:wrap; }
 .lv button { padding:calc(6px + var(--n,0em)) 10px calc(6px - var(--n,0em)); line-height:1.35; border-radius:8px; background:var(--hov); font-size:13px; } .lv button.on { background:var(--onb); color:var(--ont); font-weight:600; }
-.hint { font-size:12px; color:var(--ink2); padding:6px 10px; }
+/* how full the chat is: phone bars in the line, a card with «Сжать» on a click (as in VG's own chats) */
+#sig .b1,#sig .b2,#sig .b3,.sg rect { fill:currentColor; stroke:none; opacity:.28; } #sig svg,.sg svg { width:18px; height:14px; }
+.lv1 { --sc:var(--s1); } .lv2 { --sc:var(--s2); } .lv3 { --sc:var(--s3); } #sig.lv1,#sig.lv2,#sig.lv3,.sg { color:var(--sc); }
+.lv1 .b1, .lv2 .b1, .lv2 .b2, .lv3 rect { opacity:1 !important; } #sig.on { background:var(--hov); }
+#load { width:310px; padding:13px 14px 14px; overflow:visible; }
+#load .hd { display:flex; align-items:center; gap:9px; font-size:14.5px; } #load .hd b { font-weight:600; position:relative; top:var(--n,0em); }
+#load .lim { margin-top:12px; font-size:13px; } #load .lim div { display:flex; justify-content:space-between; margin-bottom:6px; } #load .lim span { position:relative; top:var(--n,0em); } #load .lim span + span { color:var(--ink2); font-variant-numeric:tabular-nums; }
+#load .lim i { display:block; height:6px; border-radius:9px; background:var(--hov); overflow:hidden; } #load .lim u { display:block; height:100%; border-radius:9px; background:#3d82f6; transition:width .4s cubic-bezier(.16,1,.3,1); } #load .lim.hot u { background:var(--s3); }
+#load .two { display:flex; gap:8px; margin-top:15px; } #load .two button { flex:1; height:35px; border-radius:10px; font-size:13.5px; font-weight:550; background:var(--hov); } #load .two button span { position:relative; top:var(--n,0em); }
+#load .two .pri { background:var(--go); color:var(--goi); } #load .two button:disabled { opacity:.35; cursor:default; }
+.hint { font-size:12.5px; line-height:1.4; color:var(--ink2); padding:8px 10px; }
+.tabs { display:flex; gap:3px; padding:3px; margin-bottom:5px; border-radius:11px; background:var(--canvas); } .tabs button { flex:1; height:30px; border-radius:9px; font-size:13.5px; font-weight:550; color:var(--ink2); } .tabs button.on { background:var(--hov); color:var(--ink); } html:not(.figma-dark) .tabs button.on { background:var(--pill); box-shadow:0 1px 2px rgba(0,0,0,.12); }
+.tabs span,.sel span { position:relative; top:var(--n,0em); }
+.list { max-height:280px; overflow:auto; overscroll-behavior:contain; }      /* 8 and a half: the cut one says there is more */
+.list .r b { flex:1; } .r .pin { display:none; flex:none; padding:4px; border-radius:7px; color:var(--ink2); } .r .pin svg { margin:0; } .r:hover .pin, .r:focus-within .pin, .r .pin.on { display:block; } .r .pin.on { color:var(--ont); } .r .pin:hover { color:var(--ink); }
+ .r.cur { background:var(--hov); } .r.nw { color:var(--ont); } .r.nw svg { margin:0; } .r b { min-width:0; overflow:hidden; text-overflow:ellipsis; } .r small { flex:none; }
+.r .x { display:none; margin-left:auto; flex:none; padding:0 4px; color:var(--ink2); font-size:12.5px; } .r:hover .x, .r .x.sure { display:block; } .r:hover small, .r:has(.sure) small { display:none; } .r .x:hover, .r .x.sure { color:var(--s3); }
+.sel { display:flex; align-items:center; justify-content:space-between; width:calc(100% - 12px); height:35px; margin:0 6px 6px; padding:0 9px 0 11px; border-radius:9px; font-weight:550; font-size:14px; background:var(--hov); } .sel.flat { background:none; cursor:default; } .sel svg { transition:transform .15s; } .sel.on svg { transform:rotate(180deg); }
+#menu .lv.four { flex-wrap:nowrap; } #menu .lv.four button { flex:1; padding-left:0; padding-right:0; }
 .hidden { display:none !important; }
 /* folded: only the star, like the ✦ button in the board's toolbar */
 body.min { background:var(--pill); }
-body.min #log, body.min #menu, body.min #chip, body.min #t, body.min #mic, body.min #go { display:none; }
+body.min #grip, body.min #log, body.min #menu, body.min #load, body.min #sig, body.min #brg, body.min #sp, body.min #t, body.min #mic, body.min #go { display:none; }
 body.min #wrap { inset:0; } body.min #box { width:100%; height:100%; padding:0; border-radius:0; box-shadow:none; background:none; align-items:center; justify-content:center; }
 body.min #star { width:44px; height:40px; background:none; color:var(--ink); } body.min #star:hover { background:var(--hov); }
-body.min.busy #star { color:var(--ont); animation:pulse 1.4s ease-in-out infinite; } body.min.news #star { background:#fde047; color:#1d1d1f; }
+body.min.busy #star { color:var(--ont); animation:pulse 1.4s ease-in-out infinite; } body.min.news #star { background:var(--act); color:#fff; }
 @keyframes pulse { 50% { opacity:.35; } }
 /* VG's own see-through panels over Figma (app/figma_bar.py): the bar and, separately, the square star */
-.ov body { background:none; } .ov #wrap { left:16px; right:16px; bottom:16px; } .ov #menu { left:0; bottom:59px; }
+.ov body { background:none; } .ov #wrap { left:16px; right:16px; bottom:16px; } .ov #menu,.ov #load { left:0; }
 .ov.bar #star { display:none; }
 .ov.star #wrap { inset:16px; } .ov.star #box { width:48px; height:48px; padding:6px; border-radius:13px; }
-.ov.star #box > :not(#star), .ov.star #log, .ov.star #menu { display:none; }
+.ov.star #box > :not(#star), .ov.star #grip, .ov.star #log, .ov.star #menu, .ov.star #load { display:none; }
 .ov.star #star { width:36px; height:36px; border-radius:9px; background:none; color:var(--ink); } .ov.star #star:hover { background:var(--hov); }
 .ov.star #star svg { width:24px; height:24px; }
-.ov.star #star.on, .ov.star #star.news { background:#fde047; color:#1d1d1f; } .ov.star #star.busy:not(.on) { color:var(--ont); animation:pulse 1.4s ease-in-out infinite; }
+.ov.star #star.on { background:var(--act); color:#fff; }
+.ov.star #star { position:relative; } .ov.star #star.news::after { content:""; position:absolute; top:2px; right:2px; width:9px; height:9px; border-radius:50%; background:var(--act); box-shadow:0 0 0 2px var(--pill); } .ov.star #star.busy:not(.on) { color:var(--ont); animation:pulse 1.4s ease-in-out infinite; }
 .ov.pop #wrap { animation:pop .18s cubic-bezier(.2,.8,.2,1); } @keyframes pop { from { transform:translateY(8px); } }
 @media (prefers-reduced-motion:reduce) { *, *::before { animation:none !important; } }
 </style></head><body>
 <div id="wrap">
+  <div id="grip" class="hidden" title="Потяни вверх — чат станет выше. Двойной клик — как было"></div>
   <div id="log" class="hidden" aria-live="polite"><button id="new">Новый чат</button></div>
   <div id="menu" class="hidden"></div>
+  <div id="load" class="hidden"></div>
   <div id="box">
     <button class="ib" id="star"></button>
-    <button id="chip" class="hidden" aria-haspopup="true"><span></span><svg width="14" height="14" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></svg></button>
+    <button class="ib" id="brg" title="Чаты и модель" aria-label="Чаты и модель" aria-haspopup="true"><svg width="20" height="20" viewBox="0 0 24 24" style="stroke-width:2.2"><path d="M4.5 6.5h15M4.5 12h15M4.5 17.5h15"/></svg></button>
+    <button class="ib hidden" id="sig" aria-haspopup="true"></button>
     <textarea id="t" rows="1" placeholder="С чего начнём?" aria-label="Запрос"></textarea>
+    <span id="sp"></span>
     <button class="ib hidden" id="mic" title="Голосом"><svg width="19" height="19" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11.5" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5v3.5"/></svg></button>
     <button class="ib" id="go" disabled></button>
   </div>
 </div>
 <script>
 const URL_ = "http://localhost:__VG_PORT__/figma/", TOKEN = "__VG_TOKEN__", STEPS = 14, HOST = window.VGBAR || null, STARV = !!HOST && HOST.view === "star", EDGE = HOST ? 32 : 20;
-let MAXH = 420, ROOM = 560;
+const MAXH = 420, TALL = MAXH * 2.5, LOW = 200;         // the chat with the line: usual limit, the tallest and the lowest by hand (pref.h)
+let ROOM = 560;
 const $ = (i) => document.getElementById(i), log = $("log"), t = $("t"), go = $("go"), B = document.body.classList;
 const SEND = '<svg width="18" height="18" viewBox="0 0 24 24" style="stroke-width:2.2"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
 const STOP = '<svg width="16" height="16" viewBox="0 0 24 24" style="fill:currentColor;stroke:none"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>';
 const CHECK = '<svg width="15" height="15" viewBox="0 0 24 24" style="stroke-width:2.4"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+const BARS = '<svg viewBox="0 0 18 14"><rect class="b1" x="1" y="9" width="4" height="4" rx="1"/><rect class="b2" x="7" y="5" width="4" height="8" rx="1"/><rect class="b3" x="13" y="1" width="4" height="12" rx="1"/></svg>';
+$("sig").innerHTML = BARS;
 $("star").innerHTML = '<svg viewBox="0 0 24 24" style="fill:currentColor;stroke:none"><path transform="translate(0 2)" d="M12 2.5c.5 4.6 2.9 7 7.5 7.5v.1c-4.6.5-7 2.9-7.5 7.5h-.1c-.5-4.6-2.9-7-7.5-7.5v-.1c4.6-.5 7-2.9 7.5-7.5z"/></svg>';
-let chat = null, chatEngine = null, busy = null, online = false, hist = [], seq = 0, spare = false, note = "", engines = [], pref = {}, mic = "", canMic = false, sel = "", off = "";
+let chat = null, chatEngine = null, busy = null, online = false, hist = [], seq = 0, spare = false, note = "", engines = [], pref = {}, mic = "", canMic = false, sel = "", off = "", ctx = null, lines = [], talk = null, tab = "chats", open_ = "", talks = [], lims = null;
 const wait = {};
 
 /* the plugin's main thread */
@@ -99,7 +133,8 @@ onmessage = (e) => {
   if (!m) return;
   if (m.type === "reply" && wait[m.id]) { wait[m.id](m.r); delete wait[m.id]; }
   if (m.type === "sel") { told = { n: m.n, name: m.name }; nudge(); setSel(m); }
-  if (m.type === "init") { pref = m.pref || {}; fold(!!m.min, true); chip(); }
+  if (m.type === "room") { ROOM = Math.max(260, m.h); fit(); }
+  if (m.type === "init") { pref = m.pref || {}; fold(!!m.min, true); }
 };
 let told = null, nudge = () => {};
 function setSel(m) { sel = !m.n ? "" : m.n === 1 ? `Что сделать с «${m.name}»?` : `Что сделать с выделенным (${m.n})?`; hint(); }
@@ -119,34 +154,49 @@ async function api(path, body) {
 /* size: the window is exactly as tall as what is in it; it grows upwards */
 function fit() {
   if (B.contains("min")) return;
-  t.style.height = "35px";
-  const h = Math.min(t.scrollHeight, 21 * 3 + 14);
+  const bx = $("box").classList; bx.remove("two"); t.style.height = "35px";
+  if (t.value && t.scrollHeight > 40) bx.add("two");
+  const h = Math.min(t.scrollHeight, 21 * 6 + 14);
   t.style.height = Math.max(35, h) + "px"; t.style.overflowY = t.scrollHeight > h + 1 ? "auto" : "hidden";
-  const box = $("box").offsetHeight + EDGE, menu = $("menu");
-  log.style.maxHeight = "none"; menu.style.maxHeight = "none";
-  let want = box + (log.classList.contains("hidden") ? 0 : Math.min(Math.min(MAXH, ROOM) - box, log.scrollHeight + 8));
-  log.style.maxHeight = (want - box - 8) + "px";
+  const box = $("box").offsetHeight + EDGE, menu = $("load").classList.contains("hidden") ? $("menu") : $("load");
+  const at = log.scrollTop, end = log.scrollHeight - at - log.clientHeight < 40, no = log.classList.contains("hidden");
+  log.style.height = ""; log.style.maxHeight = "none"; menu.style.maxHeight = "none"; menu.style.bottom = $("box").offsetHeight + 8 + "px"; $("grip").classList.toggle("hidden", no);
+  const cap = Math.min(pref.h ? Math.max(LOW, Math.min(TALL, pref.h)) : MAXH, ROOM) - box;
+  let want = box + (no ? 0 : pref.h ? cap : Math.min(cap, log.scrollHeight + 8));
+  log.style.maxHeight = (want - box - 8) + "px"; if (pref.h) log.style.height = log.style.maxHeight;
   if (!menu.classList.contains("hidden")) { const mh = Math.min(ROOM, menu.scrollHeight + 2); menu.style.maxHeight = mh + "px"; want = Math.max(want, mh + box + 6); }
   post({ type: "size", h: want });
-  log.scrollTop = log.scrollHeight;
+  log.scrollTop = pull && !end ? at : log.scrollHeight;
 }
+/* the upper edge of the chat follows the pointer; the window grows upwards, so only screen coordinates are of use */
+let pull = null;
+$("grip").addEventListener("pointerdown", (e) => { if (e.button) return; e.preventDefault(); pull = { y: e.screenY, h: log.offsetHeight + 8 + $("box").offsetHeight + EDGE }; $("grip").setPointerCapture(e.pointerId); $("grip").classList.add("on"); });
+$("grip").addEventListener("pointermove", (e) => {
+  if (!pull || (!pull.far && Math.abs(e.screenY - pull.y) < 4)) return;
+  pull.far = true; const h = Math.round(Math.max(LOW, Math.min(TALL, ROOM, pull.h + pull.y - e.screenY)));
+  if (h !== pref.h) { pref.h = h; if (!pull.raf) pull.raf = requestAnimationFrame(() => { if (pull) pull.raf = 0; fit(); }); }
+});
+for (const k of ["pointerup", "pointercancel"]) $("grip").addEventListener(k, () => { const far = pull && pull.far; pull = null; $("grip").classList.remove("on"); if (far) { fit(); post({ type: "pref", pref }); } });
+$("grip").addEventListener("dblclick", () => { delete pref.h; fit(); post({ type: "pref", pref }); });
 function fold(on, quiet) {
-  B.toggle("min", on); B.remove("news"); $("menu").classList.add("hidden");
+  B.toggle("min", on); B.remove("news"); $("menu").classList.add("hidden"); $("load").classList.add("hidden");
   $("star").title = on ? "Открыть VG" : "Свернуть";
   $("star").setAttribute("aria-label", $("star").title);
   post({ type: "fold", on, quiet });
   if (!on) { if (innerWidth > 300) fit(); t.focus(); }           // still 70 px wide: measured once the window has grown
 }
-function msg(cls, text) { log.classList.remove("hidden"); const d = document.createElement("div"); d.className = "m " + cls; d.textContent = text; log.append(d); fit(); return d; }
+function msg(cls, text) { log.classList.remove("hidden"); const d = document.createElement("div"); d.className = "m " + cls; d.textContent = text; log.append(d); if (cls !== "busy") lines.push({ c: cls, t: text }); fit(); return d; }
 function state() {
   go.innerHTML = busy ? STOP : SEND; go.title = busy ? "Остановить" : "Отправить (Enter)"; go.setAttribute("aria-label", go.title);
-  go.disabled = !busy && (!t.value.trim() || !online);
+  go.disabled = busy ? !!busy.compact : (!t.value.trim() || !online);
   $("new").classList.toggle("hidden", !!busy); B.toggle("busy", !!busy);
   if (HOST) post({ type: "busy", busy: !!busy });
+  signal();
 }
 function hint() { t.placeholder = off || (mic === "rec" ? "Говори…" : sel || "С чего начнём?"); }
 
-/* [нейросеть · модель · уровень ▾], as on the board */
+/* what answers: the pick is kept, «Max» is not offered here (Dima, 2026-12-23: four levels fit) */
+const setEngines = (list) => { engines = list.map(e => ({ ...e, efforts: e.efforts.filter(x => x.key !== "max"), effort: e.effort === "max" ? "extra" : e.effort })); };
 const pick = () => {
   const e = engines.find(x => x.key === pref.engine) || engines[0];
   if (!e) return null;
@@ -154,29 +204,110 @@ const pick = () => {
   const l = e.efforts.find(x => x.key === pref[e.key + ":effort"]) || e.efforts.find(x => x.key === e.effort) || e.efforts[0];
   return { e, m, l };
 };
-function chip() {
-  const p = pick(); $("chip").classList.toggle("hidden", !p);
-  if (!p) return;
-  $("chip").firstElementChild.textContent = p.e.name;
-  $("chip").title = [p.e.name, p.e.models.length > 1 ? p.m.label : "", p.l && p.l.label].filter(Boolean).join(" · ");
+/* ☰: the chats and, on the second tab, what answers — [нейросеть ▾] [модель ▾] and the levels; a click on ▾ opens the choices under it */
+const PIN = '<svg width="15" height="15" viewBox="0 0 24 24"><path d="M9 4h6l-.8 6.2 3.3 3.3v1.5h-11v-1.5l3.3-3.3zM12 15v5.5"/></svg>';
+const PLUS = '<svg width="16" height="16" viewBox="0 0 24 24" style="stroke-width:2.2"><path d="M12 5v14M5 12h14"/></svg>', DOWN = '<svg width="15" height="15" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></svg>';
+const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+function ago(at) {
+  const d = new Date(at * 1000), now = new Date(), days = Math.round((new Date(now.toDateString()) - new Date(d.toDateString())) / 864e5);
+  return days < 1 ? d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }) : days === 1 ? "вчера" : d.toLocaleDateString("ru-RU", { day: "numeric", month: "short" }).replace(".", "");
 }
 function menu(open) {
-  const el = $("menu"), p = pick();
-  $("chip").classList.toggle("on", open); el.classList.toggle("hidden", !open);
-  if (!open || !p) return fit();
+  const el = $("menu"), was = el.querySelector(".list"), top = was ? was.scrollTop : 0;
+  if (open) load(false); $("brg").classList.toggle("on", open); el.classList.toggle("hidden", !open);
+  if (!open) { open_ = ""; return fit(); }
   el.textContent = "";
-  const head = (x) => { const d = document.createElement("div"); d.className = "h"; d.textContent = x; el.append(d); };
-  const sep = () => { const i = document.createElement("i"); i.className = "sep"; el.append(i); };
-  const set = (x) => { Object.assign(pref, x); post({ type: "pref", pref }); chip(); menu(true); };
-  const row = (on, label, nt, f) => { const b = document.createElement("button"); b.className = "r" + (on ? " cur" : ""); const n = document.createElement("b"); n.textContent = label; b.append(n);
-    if (nt) { const s = document.createElement("small"); s.textContent = nt; b.append(s); } if (on) b.insertAdjacentHTML("beforeend", CHECK); b.onclick = f; el.append(b); };
-  head("Нейросеть"); engines.forEach(e => row(e === p.e, e.name, "", () => set({ engine: e.key })));
-  if (p.e.models.length > 1) { sep(); head("Модель"); p.e.models.forEach(m => row(m === p.m, m.label, m.note, () => set({ [p.e.key + ":model"]: m.key }))); }
-  if (p.e.efforts.length) { sep(); head("Уровень"); const d = document.createElement("div"); d.className = "lv"; el.append(d);
-    p.e.efforts.forEach(l => { const b = document.createElement("button"); b.textContent = l.label; if (l === p.l) b.className = "on"; b.onclick = () => set({ [p.e.key + ":effort"]: l.key }); d.append(b); }); }
-  if (engines.length < 4) { const d = document.createElement("div"); d.className = "hint"; d.textContent = "GPT и Grok появятся здесь, когда подключишь их в VG"; el.append(d); }
-  fit();
+  const tb = mk("div", "tabs"); el.append(tb);
+  for (const [k, n] of [["chats", "Чаты"], ["model", "Модель"]]) { const b = mk("button", tab === k ? "on" : ""); b.append(mk("span", "", n)); b.onclick = () => { tab = k; open_ = ""; menu(true); }; tb.append(b); }
+  if (tab === "chats") chatsTab(el); else modelTab(el);
+  fit(); const l = el.querySelector(".list"); if (l) l.scrollTop = top;
 }
+function chatsTab(el) {
+  const n = mk("button", "r nw"); n.innerHTML = PLUS; n.append(mk("b", "", "Новый чат")); n.disabled = !!busy; n.onclick = () => { menu(false); fresh(); }; el.append(n);
+  if (!talks.length) return el.append(mk("div", "hint", "Здесь появятся твои разговоры, к любому можно вернуться"));
+  const list = mk("div", "list"); el.append(list); let split = false;
+  for (const x of talks) {
+    const cur = talk && talk.id === x.id, r = mk("div", "r" + (cur ? " cur" : "")), del = mk("button", "x", "Удалить"); r.setAttribute("role", "button"); r.tabIndex = 0; r.style.cursor = "pointer";
+    r.title = x.title + (x.file ? ` · файл «${x.file}»` : ""); r.append(mk("b", "", x.title), mk("small", "", ago(x.updated)));
+    const pin = mk("button", "pin" + (x.pin ? " on" : "")); pin.innerHTML = PIN; pin.title = x.pin ? "Открепить" : "Закрепить"; pin.setAttribute("aria-label", pin.title); r.append(pin);
+    pin.onclick = async (e) => { e.stopPropagation(); try { await api("talk", { id: x.id, pin: !x.pin }); x.pin = !x.pin; talks.sort((a, b) => !!b.pin - !!a.pin || b.updated - a.updated); if (!$("menu").classList.contains("hidden")) menu(true); } catch (err) { msg("err", err.message); } };
+    if (!(busy && cur)) r.append(del);
+    if (split && !x.pin) list.append(mk("i", "sep")); split = !!x.pin;
+    r.onclick = () => { if (!busy) back(x.id); }; r.onkeydown = (e) => { if (e.key === "Enter" && e.target === r) r.onclick(); };
+    del.onclick = async (e) => { e.stopPropagation(); if (!del.classList.contains("sure")) { del.classList.add("sure"); del.textContent = "Точно?"; return; }
+      try { await api("talk", { id: x.id, drop: true }); talks = talks.filter(y => y !== x); if (cur) fresh(); if (!$("menu").classList.contains("hidden")) menu(true); } catch (err) { msg("err", err.message); } };
+    list.append(r);
+  }
+}
+function modelTab(el) {
+  const p = pick(); if (!p) return el.append(mk("div", "hint", off || "Подключи ИИ в VG"));
+  const set = (x) => { Object.assign(pref, x); post({ type: "pref", pref }); open_ = ""; signal(); menu(true); };
+  const choose = (key, list, cur, label, f) => {
+    if (list.length < 2) return el.append(mk("div", "sel flat", label(cur)));
+    const b = mk("button", "sel" + (open_ === key ? " on" : "")); b.append(mk("span", "", label(cur))); b.insertAdjacentHTML("beforeend", DOWN); b.setAttribute("aria-expanded", open_ === key);
+    b.onclick = () => { open_ = open_ === key ? "" : key; menu(true); }; el.append(b);
+    if (open_ !== key) return;
+    const d = mk("div", "lv"); el.append(d); list.forEach(x => { const o = mk("button", x === cur ? "on" : "", label(x)); if (x.note) o.title = x.note; o.onclick = () => f(x); d.append(o); });
+  };
+  choose("engine", engines, p.e, x => x.name, x => set({ engine: x.key }));
+  if (p.m) choose("model", p.e.models, p.m, x => x.label, x => set({ [p.e.key + ":model"]: x.key }));
+  if (p.e.efforts.length) { const d = mk("div", "lv four"); el.append(d); p.e.efforts.forEach(l => { const b = mk("button", l === p.l ? "on" : "", l.label); b.onclick = () => set({ [p.e.key + ":effort"]: l.key }); d.append(b); }); }
+}
+/* the chats are kept by VG (figma.py TALKS): this page writes down what is on screen, the AI's own session goes on in cc */
+function keep(text) {
+  if (!talk) talk = { id: Math.random().toString(36).slice(2, 12).padEnd(8, "0"), title: text.replace(/\s+/g, " ").slice(0, 60), file: "" };
+  api("talk", { ...talk, chat, engine: chatEngine, hist: hist.slice(-6), lines }).catch(() => {});
+}
+async function back(id) {
+  try {
+    const r = await api("talk?id=" + id), x = r.talk; if (busy) return;
+    menu(false); wipe(); talk = { id: x.id, title: x.title, file: x.file }; chat = x.chat; chatEngine = x.engine; hist = x.hist || []; ctx = r.ctx;
+    if (engines.some(e => e.key === x.engine)) pref.engine = x.engine;
+    for (const m of x.lines) { const d = mk("div", "m " + m.c, m.t); log.append(d); } lines = x.lines; log.classList.toggle("hidden", !lines.length);
+    state(); fit(); log.scrollTop = log.scrollHeight; t.focus();
+  } catch (e) { menu(false); msg("err", e.message); }
+}
+function wipe() { chat = null; ctx = null; hist = []; lines = []; talk = null; log.querySelectorAll(".m").forEach(x => x.remove()); log.classList.add("hidden"); }
+
+/* the load on the plan's limit: every step the AI reads the whole chat again, so a long chat makes each answer dearer.
+   Levels as in VG's chats (cc.js sigLevel): under 200K tokens, 200–500K, over 500K or 70 % of the window. Claude only. */
+const level = () => !ctx || !ctx.used ? 1 : ctx.used >= 5e5 || ctx.pct >= 70 ? 3 : ctx.used >= 2e5 ? 2 : 1;
+const LV = ["", "низкая", "средняя", "высокая"];
+function signal() {
+  const p = pick(), on = online && !!p && p.e.key === "claude", b = $("sig"), l = level(), open = !$("load").classList.contains("hidden");
+  b.className = `ib lv${l}` + (on ? "" : " hidden") + (open ? " on" : "");
+  b.title = `Нагрузка на лимит: ${LV[l]}`; b.setAttribute("aria-label", b.title);
+  if (open) { if (on) card(); else load(false); }
+}
+function when(at) {
+  if (!at) return "";
+  const m = Math.max(1, Math.round((at * 1000 - Date.now()) / 6e4));
+  if (m < 60) return ` · сброс через ${m} мин`;
+  if (m < 1440) return ` · сброс через ${Math.floor(m / 60)} ч` + (m < 600 && m % 60 ? ` ${m % 60} мин` : "");
+  return " · сброс " + ["в воскресенье", "в понедельник", "во вторник", "в среду", "в четверг", "в пятницу", "в субботу"][new Date(at * 1000).getDay()];
+}
+function card() {
+  const l = level(), el = $("load"), small = !ctx || (ctx.used || 0) < MIN;
+  const lim = (k, n) => { const w = lims && lims[k]; if (!w || typeof w.pct !== "number") return ""; const p = Math.max(0, Math.min(100, w.pct));
+    return `<div class="lim${p >= 90 ? " hot" : ""}"><div><span>${n}</span><span>${Math.round(p)}%${when(w.resets)}</span></div><i><u style="width:${p}%"></u></i></div>`; };
+  el.className = "lv" + l;
+  el.innerHTML = `<div class="hd"><span class="sg">${BARS}</span><b>Нагрузка: ${LV[l]}</b></div>${lim("five_hour", "5 часов")}${lim("seven_day", "Неделя")}
+    <div class="two"><button class="pri"><span>Сжать</span></button><button><span>Новый чат</span></button></div>`;
+  const [a, b] = el.querySelectorAll("button");
+  a.disabled = !!busy || !chat || small; b.disabled = !!busy || !lines.length;
+  a.title = small ? "Разговор короткий, сжимать пока нечего" : "Claude оставит главное и продолжит: ответы будут тратить меньше лимита";
+  a.onclick = compact; b.onclick = () => { load(false); fresh(); };
+}
+const MIN = 40000;                    // about what an empty chat with one picture weighs: nothing to gain below it
+function load(open) { if (open) { menu(false); card(); api("limits").then(r => { lims = r.limits; if (!$("load").classList.contains("hidden")) { card(); fit(); } }).catch(() => {}); } else $("load").classList.add("hidden"); $("sig").classList.toggle("on", open); fit(); }
+async function compact() {
+  const job = busy = { stop: false, compact: true }; load(false); state();
+  const row = msg("busy", ""); row.innerHTML = '<i class="dots"><b></b><b></b><b></b></i><span>Сжимаю разговор…</span>'; fit();
+  try { await api("compact", { chat }); note = "Сжимаю разговор…"; if (await answer(job, row.lastElementChild)) msg("step", "Разговор сжат. Можно продолжать."); }
+  catch (e) { msg("err", e.message); if (e.net) { online = false; hello(); } }
+  row.remove(); note = ""; busy = null; keep(""); state(); fit(); t.focus();
+}
+function fresh() { wipe(); state(); fit(); t.focus(); }
 
 const plain = (x) => x.replace(/\*\*|__|^#+ /gm, "").replace(/^[-*] /gm, "• ").replace(/`([^`]*)`/g, "$1").replace(/\n{3,}/g, "\n\n");
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -189,6 +320,7 @@ async function answer(job, live) {
     let r;
     try { r = await api("result?chat=" + encodeURIComponent(chat)); bad = 0; }
     catch (e) { if (e.net && ++bad < 8) continue; throw e; }        // a short hiccup is not a failure
+    if (r.ctx && job === busy) { ctx = r.ctx; signal(); }
     if (r.state === "done") return r;
     if (r.state === "error") throw new Error(r.error);
     live.textContent = note || r.why || "Думает…";
@@ -198,13 +330,13 @@ async function answer(job, live) {
 async function ask(text) {
   const p = pick(); if (!p) return;
   const job = busy = { stop: false }, engine = p.e.key;
-  menu(false); msg("user", text); t.value = ""; state();
+  menu(false); msg("user", text); t.value = ""; state(); keep(text);
   const row = msg("busy", ""); row.innerHTML = '<i class="dots"><b></b><b></b><b></b></i><span></span>';
   const live = row.lastElementChild; live.textContent = "Смотрит на файл…"; fit();
   const said = []; note = "";
   try {
-    if (chatEngine !== engine) chat = null;
-    const c = await main("context");
+    if (chatEngine !== engine) { chat = null; ctx = null; }
+    const c = await main("context"), f = /^Файл "(.*)", страница "/.exec(c.context || ""); if (f && talk) talk.file = f[1];
     let out = { text, context: c.context, image: c.image, history: hist.slice(-6).join("\n") };
     for (let i = 0; ; i++) {
       if (job.stop) break;
@@ -223,18 +355,18 @@ async function ask(text) {
   } catch (e) { msg("err", e.message); if (e.net) { online = false; hello(); } }
   row.remove();
   hist.push("Человек: " + text.slice(0, 500)); if (said.length) hist.push("Ты: " + said.join(" ").slice(0, 700));
-  busy = null; state(); fit();
+  busy = null; keep(text); state(); fit();
   if (HOST) post({ type: "news" });
-  if (B.contains("min")) B.add("news"); else t.focus();           // folded meanwhile: the star turns yellow — there is an answer
+  if (B.contains("min")) B.add("news"); else t.focus();           // folded meanwhile: the star shows there is an answer
 }
 
 async function hello() {
   try {
     const m = await api("models");
-    engines = m.engines; canMic = !!m.mic; online = engines.length > 0; off = online ? "" : "Подключи ИИ в VG — и можно писать";
+    setEngines(m.engines); canMic = !!m.mic; online = engines.length > 0; off = online ? "" : "Подключи ИИ в VG — и можно писать";
   } catch (e) { online = false; off = e.net ? "Открой VG — плашка подключится сама" : e.message; }
   $("mic").classList.toggle("hidden", !(online && canMic));
-  hint(); chip(); state();
+  hint(); state(); fit();
   if (!online) setTimeout(hello, 3000);
 }
 
@@ -252,15 +384,20 @@ $("mic").onclick = async () => {
   hint(); fit(); state(); if (!mic) t.focus();
 };
 $("star").onclick = () => { if (!HOST) fold(!B.contains("min")); };
-$("chip").onclick = async () => { const open = $("menu").classList.contains("hidden"); menu(open); if (open) { try { engines = (await api("models")).engines; chip(); if (!$("menu").classList.contains("hidden")) menu(true); } catch {} } };
-document.addEventListener("pointerdown", (e) => { if (!$("menu").classList.contains("hidden") && !e.target.closest("#menu,#chip")) menu(false); });
+$("brg").onclick = () => {
+  const open = $("menu").classList.contains("hidden"); menu(open); if (!open) return;
+  const again = () => { if (!$("menu").classList.contains("hidden") && !document.querySelector(".x.sure")) menu(true); };
+  api("talks").then(r => { talks = r.talks; again(); }).catch(() => {}); api("models").then(r => { setEngines(r.engines); again(); }).catch(() => {});
+};
+document.addEventListener("pointerdown", (e) => { if (!$("menu").classList.contains("hidden") && !e.target.closest("#menu,#brg")) menu(false); if (!$("load").classList.contains("hidden") && !e.target.closest("#load,#sig")) load(false); });
+$("sig").onclick = () => load($("load").classList.contains("hidden"));
 t.addEventListener("input", () => { fit(); state(); });
 document.addEventListener("keydown", (e) => {
   if (e.target === t && e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!busy && !go.disabled) ask(t.value.trim()); }
-  if (e.key === "Escape") { if (!$("menu").classList.contains("hidden")) menu(false); else if (HOST) post({ type: "fold" }); else if (!B.contains("min")) fold(true); }
+  if (e.key === "Escape") { if (!$("menu").classList.contains("hidden")) menu(false); else if (!$("load").classList.contains("hidden")) load(false); else if (HOST) post({ type: "fold" }); else if (!B.contains("min")) fold(true); }
 });
-go.onclick = () => { if (busy) busy.stop = true; else if (t.value.trim()) ask(t.value.trim()); };
-$("new").onclick = () => { chat = null; hist = []; log.querySelectorAll(".m").forEach(x => x.remove()); log.classList.add("hidden"); state(); fit(); t.focus(); };
+go.onclick = () => { if (busy) { if (!busy.compact) busy.stop = true; } else if (t.value.trim()) ask(t.value.trim()); };
+$("new").onclick = fresh;
 setInterval(() => { if (online && !busy) api("ping").catch(() => { online = false; hello(); }); }, 30000);
 let width = innerWidth;
 addEventListener("resize", () => { if (innerWidth !== width) { width = innerWidth; if (width > 300) fit(); } });
@@ -287,7 +424,7 @@ if (HOST) {
   };
   /* the star moves by itself, the bar by its empty edge; a press that didn't travel is a click */
   let at = null, far = false;
-  $("box").addEventListener("pointerdown", (e) => { if (e.button || (!STARV && e.target !== $("box"))) return; at = [e.screenX, e.screenY]; far = false; e.currentTarget.setPointerCapture(e.pointerId); });
+  $("box").addEventListener("pointerdown", (e) => { if (e.button || (!STARV && e.target !== $("box") && e.target !== $("sp"))) return; at = [e.screenX, e.screenY]; far = false; e.currentTarget.setPointerCapture(e.pointerId); });
   $("box").addEventListener("pointermove", (e) => { if (!at) return; const dx = e.screenX - at[0], dy = e.screenY - at[1]; if (!far && Math.hypot(dx, dy) < 5) return; far = true; at = [e.screenX, e.screenY]; post({ type: "drag", dx, dy }); });
   $("box").addEventListener("pointerup", () => { if (!at) return; at = null; if (far) post({ type: "drag", end: true }); else if (STARV) post({ type: "toggle" }); });
   $("star").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") post({ type: "toggle" }); });

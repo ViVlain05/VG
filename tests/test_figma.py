@@ -121,6 +121,73 @@ def test_no_stale_answer():
     assert cc.hidden_result("c_x")["text"] == "new"
 
 
+def test_load_and_compact():
+    """The load signal: context size comes with the result; «Сжать» = /compact in that chat, then the rules are sent again."""
+    s = cc.load()
+    s["chats"].append({"id": "c_l", "title": "", "hidden": "figma", "status": "done", "updated": time.time(), "engine": "claude",
+                       "session_id": "s1", "model": "claude-sonnet-5-6", "ctx": {"used": 250000, "window": 1000000, "pct": 25.0}})
+    cc.save(s)
+    cc.save_messages("c_l", [{"id": "1", "role": "user", "text": "a"}, {"id": "2", "role": "assistant", "text": "b"}])
+    get = lambda: c.get("/figma/result?chat=c_l", base_url=BASE, headers=TOK).json
+    p = lambda path, **b: c.post(path, json=b, base_url=BASE, headers=TOK).json
+    assert get()["ctx"]["used"] == 250000
+    old, turns = (cc.start_turn, cc.hidden_turn), []
+    cc.start_turn = lambda cid: None
+    try:
+        assert not p("/figma/compact", chat="nope")["ok"]
+        assert p("/figma/compact", chat="c_l")["ok"] and cc.messages("c_l")[-1]["text"] == "/compact"
+        assert get()["state"] == "running" and not p("/figma/compact", chat="c_l")["ok"]          # one at a time
+        s = cc.load()
+        next(x for x in s["chats"] if x["id"] == "c_l").update(status="done", pending=None, ctx={"used": 0, "window": 1000000, "pct": 0, "compacted": 250000},
+                                                              run={"ctx": {"used": 0, "pct": 0, "window": 1000000}})
+        cc.save(s)
+        r = get()
+        assert r["state"] == "done" and r["say"] == "" and r["ctx"]["used"] == 0
+        cc.hidden_turn = lambda text, **k: turns.append((text, k)) or "c_l"
+        p("/figma/send", chat="c_l", text="ещё", history="H")
+        assert "Plugin API" in turns[0][0] and "О чём уже говорили" not in turns[0][0] and turns[0][1]["cid"] == "c_l"
+    finally:
+        cc.start_turn, cc.hidden_turn = old
+
+
+def test_talks():
+    """The bar's chats: kept, listed newest first, reopened, deleted together with the AI's session; limits for the card."""
+    p = lambda path, **b: c.post(path, json=b, base_url=BASE, headers=TOK)
+    get = lambda path: c.get(path, base_url=BASE, headers=TOK).json
+    s = cc.load()
+    old_t = time.time() - 5 * 86400
+    s["chats"] += [{"id": "c_t", "title": "", "hidden": "figma", "status": "done", "created": old_t, "updated": time.time(), "engine": "claude", "session_id": "s9"}]
+    cc.save(s)
+    assert p("/figma/talk", id="aaaaaaaa", title="Шапка", chat="c_t", engine="claude", hist=["H"], lines=[{"c": "user", "t": "привет"}]).json["ok"]
+    time.sleep(0.02)
+    assert p("/figma/talk", id="bbbbbbbb", title="Плитки", lines=[]).json["ok"]
+    assert p("/figma/talk", id="../x", title="", lines=[]).status_code == 400 and not get("/figma/talk?id=../figma")["ok"]
+    assert [x["title"] for x in get("/figma/talks")["talks"]] == ["Плитки", "Шапка"]
+    assert p("/figma/talk", id="aaaaaaaa", pin=True).json["ok"] and p("/figma/talk", id="zzzzzzzz", pin=True).status_code == 400
+    assert p("/figma/talk", id="bbbbbbbb", title="Плитки", lines=[]).json["ok"]
+    assert [(x["title"], bool(x["pin"])) for x in get("/figma/talks")["talks"]] == [("Шапка", True), ("Плитки", False)]
+    assert p("/figma/talk", id="aaaaaaaa", title="Шапка", chat="c_t", lines=[{"c": "user", "t": "привет"}]).json["ok"]
+    keep, figma.TALKS_MAX = figma.TALKS_MAX, 0
+    p("/figma/talk", id="cccccccc", title="Лишний", lines=[])
+    figma.TALKS_MAX = keep
+    assert [x["title"] for x in get("/figma/talks")["talks"]] == ["Шапка"]          # still pinned after a new message, and outlives the clean-up
+    p("/figma/talk", id="bbbbbbbb", title="Плитки", lines=[])
+    r = get("/figma/talk?id=aaaaaaaa")
+    assert r["talk"]["lines"][0]["t"] == "привет" and r["talk"]["chat"] == "c_t"
+    old = cc.start_turn, cc.claude_ok
+    cc.start_turn, cc.claude_ok = (lambda cid: None), (lambda: True)
+    try:
+        s = cc.load(); s["chats"].append({"id": "c_b", "hidden": "board", "status": "done", "created": old_t, "updated": old_t, "engine": "claude"}); cc.save(s)
+        cc.hidden_turn("x", kind="tr")                                        # tidies up: the board's old chat goes, Figma's stays
+        ids = {x["id"] for x in cc.load()["chats"]}
+        assert "c_t" in ids and "c_b" not in ids
+    finally:
+        cc.start_turn, cc.claude_ok = old
+    assert p("/figma/talk", id="aaaaaaaa", drop=True).json["ok"] and len(get("/figma/talks")["talks"]) == 1
+    assert "c_t" not in {x["id"] for x in cc.load()["chats"]}
+    assert get("/figma/limits")["ok"]
+
+
 if __name__ == "__main__":
     for n, f in list(globals().items()):
         if n.startswith("test_"):

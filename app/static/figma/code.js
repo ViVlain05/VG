@@ -33,8 +33,9 @@ function put(f, h) {
   figma.ui.resize(SIZE[f].w, h);
   figma.ui.reposition(placed.x, placed.y);
 }
+function room() { return Math.round(figma.viewport.bounds.height * figma.viewport.zoom) - TITLE - 90; }       // how tall the bar may get
 function resize(h) {                          // grows upwards: the bottom edge stays where it is
-  h = Math.max(60, Math.min(580, Math.round(h)));
+  h = Math.max(60, Math.min(Math.max(580, room()), Math.round(h)));
   if (face !== 'bar' || h === SIZE.bar.h) return;
   learn(); put('bar', h);
 }
@@ -151,7 +152,7 @@ async function message(m) {
   if (m.type === 'size') return resize(m.h);
   if (m.type === 'fold') return fold(m.on, m.quiet);
   if (m.type === 'pref') { st.pref = m.pref || {}; return save(); }
-  if (m.type === 'ready') { figma.ui.postMessage({ type: 'init', min: st.min, pref: st.pref }); return selection(); }
+  if (m.type === 'ready') { figma.ui.postMessage({ type: 'init', min: st.min, pref: st.pref }); figma.ui.postMessage({ type: 'room', h: room() }); return selection(); }
   if (!m.id) return;
   var r;
   try { r = m.type === 'context' ? await context() : m.type === 'run' ? await run(m.code) : m.type === 'http' ? await http(m) : {}; }

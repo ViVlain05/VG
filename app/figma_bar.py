@@ -19,9 +19,11 @@ from .common import log
 
 BUNDLES = {"com.figma.Desktop", "com.figma.DesktopBeta"}
 M = 16                                     # see-through margin around the pills: room for their shadows
-BAR_W = 640 + 2 * M
+TOOLBAR = 586                              # Figma's own toolbar with every tool in it (Dima's screenshot, 2026-12-23), centred
+BAR_W = TOOLBAR + 8 + 48 + 2 * M           # the bar is as wide as ✦ + gap + toolbar under it, so both edges line up
 STAR = 48 + 2 * M
-HOME = {"bar": (-BAR_W / 2, 76 - M), "star": (-330 - M, 12 - M)}     # left edge from the window's centre, bottom from its bottom
+LEFT = -TOOLBAR / 2 - 8 - 48 - M           # 8 pt clear of the toolbar
+HOME = {"bar": (LEFT, 76 - M), "star": (LEFT, 12 - M)}               # left edge from the window's centre, bottom from its bottom
 _s: dict = {"ok": None, "open": False, "busy": False, "news": False, "h": 71 - 20 + 2 * M, "rect": None, "fake": None,
             "agent": {}, "shown": {"star": False, "bar": False}, "timer": None, "moved": 0}
 _p: dict = {}                              # "star" / "bar" -> {"panel", "view"}; plus the handler object (kept alive here)
@@ -263,7 +265,7 @@ def _message(which: str, b: dict) -> None:
     elif t == "fold":
         _open(False)
     elif t == "size":                                                   # the bottom edge stays, the panel grows upwards
-        _s["h"] = max(60, min(900, int(b.get("h") or 0)))
+        _s["h"] = max(60, min(1400, int(b.get("h") or 0)))
         if _s["rect"]:
             _place("bar", _s["rect"])
     elif t == "busy":

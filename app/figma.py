@@ -30,6 +30,8 @@ CONF = SUP / "figma.json"
 SRC = STATIC / "figma"
 DEST = HOME / "VG Figma"                       # visible on purpose: Figma asks to pick manifest.json there
 IMG_MAX = 12_000_000
+TALKS = SUP / "figma_chats"                    # what was said in the bar, one file per chat (the AI's own session is in cc)
+TALKS_MAX = 60
 FILES = ("manifest.json", "code.js", "ui.html")
 _lock = threading.RLock()
 _srv: dict = {"server": None, "error": None}
@@ -151,6 +153,48 @@ def quit_plugin() -> None:
         with _acv:
             a["queue"].append({"type": "quit", "cid": "q"})
             _acv.notify_all()
+
+
+# ------------------------------------------------------------------ the bar's chats
+def _talk_file(tid: str):
+    return TALKS / f"{tid}.json" if re.fullmatch(r"[a-z0-9]{6,20}", str(tid or "")) else None
+
+
+def talks() -> list[dict]:
+    out = [x for x in (read_json(p, None) for p in TALKS.glob("*.json")) if isinstance(x, dict) and x.get("id")] if TALKS.is_dir() else []
+    return sorted(out, key=lambda x: (bool(x.get("pin")), x.get("updated") or 0), reverse=True)      # pinned on top
+
+
+def talk_save(b: dict) -> None:
+    p = _talk_file(b.get("id"))
+    if not p:
+        raise ValueError("id")
+    lines = [{"c": str(m.get("c") or "")[:8], "t": str(m.get("t") or "")[:12000]} for m in (b.get("lines") or [])[-300:] if isinstance(m, dict)]
+    TALKS.mkdir(parents=True, exist_ok=True)
+    pin = bool((read_json(p, None) or {}).get("pin"))
+    write_json(p, {"id": b["id"], "title": str(b.get("title") or "Чат")[:80], "file": str(b.get("file") or "")[:120], "chat": b.get("chat") or None,
+                   "engine": str(b.get("engine") or "claude"), "hist": [str(h)[:1500] for h in (b.get("hist") or [])[-6:]], "lines": lines,
+                   "updated": time.time(), "pin": pin})
+    for x in [x for x in talks() if not x.get("pin")][TALKS_MAX:]:         # pinned ones never go by themselves
+        talk_drop(x["id"])
+
+
+def talk_pin(tid: str, on: bool) -> None:
+    p = _talk_file(tid)
+    x = read_json(p, None) if p and p.exists() else None
+    if not x:
+        raise ValueError("id")
+    write_json(p, {**x, "pin": on})
+
+
+def talk_drop(tid: str) -> None:
+    from . import cc
+    p = _talk_file(tid)
+    x = read_json(p, None) if p and p.exists() else None
+    if x:
+        p.unlink()
+        if x.get("chat"):
+            cc.hidden_drop(x["chat"])
 
 
 # ------------------------------------------------------------------ the plugin's own listener
@@ -296,9 +340,11 @@ def create_app() -> Flask:
             t.join(30)
         if not chat and b.get("result") is not None:
             return jsonify(ok=False, error="Разговор прервался — напиши запрос ещё раз")
+        x = cc.hidden_ctx(chat) or {}
+        fresh = bool(x.get("compacted")) and not x.get("used")    # just compacted: the summary may have lost the rules
         try:
             img = _save_image(str(b.get("image") or ""))
-            cid = cc.hidden_turn(body_for({**b, "image": img}, not chat), files=[img] if img else None,
+            cid = cc.hidden_turn(body_for({**b, "image": img, **({"history": ""} if fresh else {})}, not chat or fresh), files=[img] if img else None,
                                  model=b.get("model") or "", effort=b.get("effort") or "medium", kind="figma",
                                  engine=b.get("engine") or "claude", cid=chat, title="Figma")
         except Exception as e:  # noqa: BLE001
@@ -311,7 +357,48 @@ def create_app() -> Flask:
         r = cc.hidden_result(request.args.get("chat") or "")
         if r["state"] == "done":
             r.update(split_answer(r.get("text") or ""))
-        return jsonify(ok=True, **r)
+        return jsonify(ok=True, ctx=cc.hidden_ctx(request.args.get("chat")), **r)
+
+    @app.get("/figma/limits")
+    def limits():
+        from . import cc
+        return jsonify(ok=True, limits=cc.limits_view())
+
+    @app.get("/figma/talks")
+    def talk_list():
+        return jsonify(ok=True, talks=[{k: x.get(k) for k in ("id", "title", "file", "updated", "pin")} for x in talks()])
+
+    @app.get("/figma/talk")
+    def talk_get():
+        from . import cc
+        p = _talk_file(request.args.get("id"))
+        x = read_json(p, None) if p and p.exists() else None
+        if not x:
+            return jsonify(ok=False, error="Этого чата уже нет")
+        return jsonify(ok=True, talk=x, ctx=cc.hidden_ctx(x.get("chat")))
+
+    @app.post("/figma/talk")
+    def talk_put():
+        b = request.get_json(silent=True) or {}
+        try:
+            if b.get("drop"):
+                talk_drop(str(b.get("id")))
+            elif "pin" in b:
+                talk_pin(str(b.get("id")), bool(b["pin"]))
+            else:
+                talk_save(b)
+        except ValueError:
+            return jsonify(ok=False, error="?"), 400
+        return jsonify(ok=True)
+
+    @app.post("/figma/compact")
+    def compact():
+        from . import cc
+        try:
+            cc.hidden_compact(str((request.get_json(silent=True) or {}).get("chat") or ""))
+        except ValueError as e:
+            return jsonify(ok=False, error=str(e))
+        return jsonify(ok=True)
 
     return app
 
