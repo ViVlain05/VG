@@ -22,10 +22,11 @@ M = 16                                     # see-through margin around the pills
 TOOLBAR = 586                              # Figma's own toolbar with every tool in it (Dima's screenshot, 2026-12-23), centred
 BAR_W = TOOLBAR + 8 + 48 + 2 * M           # the bar is as wide as ✦ + gap + toolbar under it, so both edges line up
 STAR = 48 + 2 * M
+SIDE = 346                                 # see-through room to the left of the bar: the menu opens there when the text is long
 LEFT = -TOOLBAR / 2 - 8 - 48 - M           # 8 pt clear of the toolbar
 HOME = {"bar": (LEFT, 76 - M), "star": (LEFT, 12 - M)}               # left edge from the window's centre, bottom from its bottom
 _s: dict = {"ok": None, "open": False, "busy": False, "news": False, "h": 71 - 20 + 2 * M, "rect": None, "fake": None,
-            "agent": {}, "shown": {"star": False, "bar": False}, "timer": None, "moved": 0}
+            "agent": {}, "shown": {"star": False, "bar": False}, "timer": None, "moved": 0, "hot": [], "left": None, "mouse": None, "mon": []}
 _p: dict = {}                              # "star" / "bar" -> {"panel", "view"}; plus the handler object (kept alive here)
 _cls: dict = {}
 
@@ -107,7 +108,7 @@ def _build() -> None:
     from . import figma
     c = _classes()
     host = _p["host"] = c["host"].alloc().init()
-    for name, w, h in (("bar", BAR_W, _s["h"]), ("star", STAR, STAR)):
+    for name, w, h in (("bar", BAR_W + SIDE, 900), ("star", STAR, STAR)):
         cfg = WebKit.WKWebViewConfiguration.alloc().init()
         cfg.setWebsiteDataStore_(WebKit.WKWebsiteDataStore.nonPersistentDataStore())
         cfg.userContentController().addScriptMessageHandler_name_(host, "vg")
@@ -126,7 +127,44 @@ def _build() -> None:
         p.setContentView_(v)
         _p[name] = {"panel": p, "view": v}
         v.loadHTMLString_baseURL_(figma.bar_html(name), Foundation.NSURL.URLWithString_(f"http://localhost:{figma.PORT}/"))
+    # The bar's panel is as tall as Figma's window and never changes its size with what is open in it: resizing a web view's
+    # window shows a stale picture for a frame or two (Dima, 2026-12-23: «дёрганно открывается, через раз»). So most of the
+    # panel is empty, and it lets the mouse through wherever the page draws nothing (_aim).
+    _p["bar"]["panel"].setIgnoresMouseEvents_(True)
+    ev = AppKit.NSEvent
+    mask = (1 << 5) | (1 << 6) | (1 << 1)                               # moved, dragged, left button down
+    _s["mon"] = [ev.addGlobalMonitorForEventsMatchingMask_handler_(mask, _mouse),
+                 ev.addLocalMonitorForEventsMatchingMask_handler_(mask, _mouse_own)]
     log("[figma bar] panels ready")
+
+
+def _mouse(e) -> None:
+    """Mouse events that went to other apps (no permission needed for those)."""
+    if not _s["shown"]["bar"]:
+        return
+    _aim()
+    if e.type() == 1:                                                   # a click in Figma closes the menu
+        _js("bar", "window.vg && vg.away()")
+
+
+def _mouse_own(e):
+    if _s["shown"]["bar"]:
+        _aim()
+    return e
+
+
+def _aim() -> None:
+    """Is the pointer over something the page draws? Only then the bar's panel takes the mouse."""
+    from AppKit import NSEvent
+    p = _p["bar"]["panel"]
+    if _s["moved"] or (NSEvent.pressedMouseButtons() and not _s["mouse"]):       # in the middle of a drag
+        return
+    m, f = _s["mouse"] or NSEvent.mouseLocation(), p.frame()
+    mx, my = (m[0], m[1]) if _s["mouse"] else (m.x, m.y)
+    x, y = mx - f.origin.x, f.origin.y + f.size.height - my
+    off = not any(a <= x <= a + w and b <= y <= b + h for a, b, w, h in _s["hot"])
+    if bool(p.ignoresMouseEvents()) != off:
+        p.setIgnoresMouseEvents_(off)
 
 
 def _js(name: str, code: str) -> None:
@@ -168,10 +206,15 @@ def _spot(name: str, r, h: float) -> tuple[float, float]:
 
 def _place(name: str, r) -> None:
     import AppKit
-    h = _s["h"] if name == "bar" else STAR
-    x, y = _spot(name, r, h)
+    x, y = _spot(name, r, _s["h"] if name == "bar" else STAR)
     p = _p[name]["panel"]
-    f, w = p.frame(), BAR_W if name == "bar" else STAR
+    f, w, h = p.frame(), STAR, STAR
+    if name == "bar":
+        left = x - r[0]                                                 # is there room for the menu beside the bar?
+        if left != _s["left"]:
+            _s["left"] = left
+            _js("bar", f"window.vg && vg.side({int(left)})")
+        x, w, h = x - SIDE, BAR_W + SIDE, round(r[3])
     if (f.origin.x, f.origin.y, f.size.width, f.size.height) != (x, y, w, h):
         p.setFrame_display_(AppKit.NSMakeRect(x, y, w, h), True)
 
@@ -208,6 +251,7 @@ def _tick() -> None:
         _place("star", r)
         if _s["open"]:
             _place("bar", r)
+            _aim()
     _show("star", True)
     _show("bar", _s["open"])
 
@@ -236,6 +280,8 @@ def _tell(which: str) -> None:
         _js("bar", f"window.vg && vg.sel({json.dumps(a.get('sel') or {})})")
         if _s["rect"]:
             _js("bar", f"window.vg && vg.room({int(_s['rect'][3] - 150)})")
+        if _s["left"] is not None:
+            _js("bar", f"window.vg && vg.side({int(_s['left'])})")
     else:
         _star()
 
@@ -264,10 +310,12 @@ def _message(which: str, b: dict) -> None:
         _open(not _s["open"])
     elif t == "fold":
         _open(False)
-    elif t == "size":                                                   # the bottom edge stays, the panel grows upwards
+    elif t == "size":                                                   # how tall the drawn part is and where it is
         _s["h"] = max(60, min(1400, int(b.get("h") or 0)))
+        _s["hot"] = [[float(v) for v in q[:4]] for q in (b.get("hot") or []) if len(q) >= 4]
         if _s["rect"]:
             _place("bar", _s["rect"])
+        _aim()
     elif t == "busy":
         _s["busy"] = bool(b.get("busy"))
         _star()
@@ -285,7 +333,7 @@ def _message(which: str, b: dict) -> None:
             r = _s["rect"]
             if r:
                 figma.set_conf(at={**(figma.conf().get("at") or {}),
-                                   which: [round(f.origin.x - r[0] - r[2] / 2), round(f.origin.y - r[1])]})
+                                   which: [round(f.origin.x + (SIDE if which == "bar" else 0) - r[0] - r[2] / 2), round(f.origin.y - r[1])]})
         else:
             _s["moved"] = 1
             p.setFrameOrigin_(AppKit.NSMakePoint(f.origin.x + float(b.get("dx") or 0), f.origin.y - float(b.get("dy") or 0)))
@@ -327,7 +375,10 @@ def debug(cmd: dict) -> dict:
             f = _p[n]["panel"].frame()
             out[n] = {"frame": [f.origin.x, f.origin.y, f.size.width, f.size.height], "shown": _s["shown"][n],
                       "visible": bool(_p[n]["panel"].isVisible())}
-        out.update(open=_s["open"], timer=_s["timer"] is not None)
+        if "mouse" in cmd:
+            _s["mouse"] = tuple(cmd["mouse"]) if cmd["mouse"] else None
+            _aim()
+        out.update(ignores=bool(_p["bar"]["panel"].ignoresMouseEvents()), hot=_s["hot"], monitors=[m is not None for m in _s["mon"]], open=_s["open"], timer=_s["timer"] is not None)
         if not cmd.get("shot"):
             ev.set()
             return

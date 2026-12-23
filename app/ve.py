@@ -1995,14 +1995,22 @@ def _mic_transcribe(wav: Path):
     from . import gm
     t0 = time.time()
     jid = None
+    gm.crashes(reset=True)
     while time.time() - t0 < 90:
         try:
             r = gm._call("POST", "/api/transcribe", json={"path": str(wav)})
             if r.status_code == 200 and r.json().get("ok"):
                 jid = r.json()["job_id"]
                 break
+            err = r.json().get("error") or ""
+            if err and "загружается" not in err and "Уже идёт" not in err:      # the model itself failed: waiting won't help
+                log("[mic] gigaam:", err[:300])
+                return jsonify(ok=False, error="GigaAM: " + err[:200])
         except Exception:
             pass
+        if gm.crashes() >= 3:       # 2026-12-23: it died on every start and the user waited 90 s for nothing
+            log("[mic] the GigaAM worker keeps crashing, see the traceback above")
+            return jsonify(ok=False, error="Распознавание речи не запускается, подробности в журнале VG")
         time.sleep(0.5)
     if not jid:
         return jsonify(ok=False, error="GigaAM занят или не запустился, попробуй ещё раз")

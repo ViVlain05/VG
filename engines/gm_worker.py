@@ -11,9 +11,9 @@ import sys
 import threading
 import time
 import uuid
-from datetime import datetime
+import wave
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 GIGA_ROOT = Path.home() / "GigaAM"
 sys.path.insert(0, str(GIGA_ROOT))
@@ -22,7 +22,7 @@ from flask import Flask, jsonify, request  # noqa: E402
 
 import transcribe as giga  # noqa: E402
 
-MOSCOW = ZoneInfo("Europe/Moscow")
+MOSCOW = timezone(timedelta(hours=3))      # not ZoneInfo: Windows has no tz database, the worker died on import (2026-12-23)
 app = Flask(__name__)
 DATA: Path = Path()
 _lock = threading.Lock()
@@ -56,6 +56,28 @@ def _pub(job: dict) -> dict:
     return out
 
 
+def _short(src: Path, model, device, out_txt: Path, out_srt: Path) -> dict | None:
+    """A dictated phrase is already a 16 kHz mono WAV: straight into the model. The long-form path starts ffmpeg four
+    more times, about a second each on a Windows PC with an antivirus (2026-12-23: 6 s -> 1.3 s). None = not such a file."""
+    try:
+        with wave.open(str(src), "rb") as w:
+            if (w.getnchannels(), w.getsampwidth(), w.getframerate()) != (1, 2, giga.SAMPLE_RATE):
+                return None
+            dur = w.getnframes() / giga.SAMPLE_RATE
+        if not 0 < dur <= giga.MAX_CHUNK_SEC:
+            return None
+        t0 = time.time()
+        res = model.transcribe(str(src), word_timestamps=True)
+        words = [giga.WordStamp(text=x.text, start=float(x.start), end=float(x.end)) for x in getattr(res, "words", None) or []]
+        seg = [giga.Segment(start=0.0, end=dur, text=(res.text or "").strip(), words=words)]
+        giga.write_txt(seg, out_txt)
+        giga.write_srt(seg, out_srt)
+        return {"text": giga.render_txt(seg), "duration": dur, "elapsed": time.time() - t0, "device": device}
+    except Exception as exc:  # noqa: BLE001  (anything odd: the usual path)
+        print("[gm] short path:", exc, flush=True)
+        return None
+
+
 def _run(job_id: str, src: Path) -> None:
     with _lock:
         model, device = S["model"], S["device"]
@@ -75,8 +97,8 @@ def _run(job_id: str, src: Path) -> None:
     base = {"id": job_id, "file_name": src.name, "source_path": str(src), "created_at": _now().isoformat(),
             "ts": time.time()}
     try:
-        res = giga.transcribe_file(src, model=model, device=device, out_txt=out_txt, out_srt=out_srt,
-                                   progress_cb=on_progress)
+        res = _short(src, model, device, out_txt, out_srt) or giga.transcribe_file(
+            src, model=model, device=device, out_txt=out_txt, out_srt=out_srt, progress_cb=on_progress)
         meta = {**base, "duration": res["duration"], "elapsed": res["elapsed"], "device": res["device"],
                 "status": "done", "chars": len(res["text"] or "")}
         (jd / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")

@@ -27,6 +27,7 @@ _lock = threading.Lock()
 _proc: subprocess.Popen | None = None
 _port: int | None = None
 _started_at = 0.0
+_crashes = 0                 # starts in a row that ended by themselves within a minute
 
 
 def _free_port() -> int:
@@ -36,10 +37,13 @@ def _free_port() -> int:
 
 
 def ensure_worker() -> int:
-    global _proc, _port, _started_at
+    global _proc, _port, _started_at, _crashes
     with _lock:
         if _proc is not None and _proc.poll() is None and _port:
             return _port
+        if _proc is not None:
+            _crashes = _crashes + 1 if time.time() - _started_at < 60 else 0
+            log("[gm] worker is gone, code", _proc.returncode)
         _port = _free_port()
         env = dict(os.environ, PYTHONUNBUFFERED="1", PATH=os.pathsep.join([str(GIGA_BIN), SYS_PATH]))
         logf = open(LOG, "a", encoding="utf-8")
@@ -49,6 +53,13 @@ def ensure_worker() -> int:
         _started_at = time.time()
         log("[gm] worker started pid", _proc.pid, "port", _port)
         return _port
+
+
+def crashes(reset: bool = False) -> int:
+    global _crashes
+    if reset:
+        _crashes = 0
+    return _crashes
 
 
 def alive() -> bool:
