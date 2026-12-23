@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -112,7 +113,11 @@ def ensure_weights(progress: Optional[Callable[[str], None]] = None) -> None:
                 continue
         if progress:
             progress(f"Скачиваю {name}…")
-        tmp = path.with_suffix(path.suffix + ".part")
+        # its own file for every process: VG closed in the middle leaves a curl behind, and two of them in one file spoil it
+        for old in CACHE_DIR.glob(name + ".*part"):
+            if time.time() - old.stat().st_mtime > 3600:
+                old.unlink(missing_ok=True)
+        tmp = path.with_name(f"{name}.{os.getpid()}.part")
         cmd = [
             curl,
             "-kL",

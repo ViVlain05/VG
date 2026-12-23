@@ -188,6 +188,15 @@ def test_talks():
     assert get("/figma/limits")["ok"]
 
 
+def test_shortcut():
+    from app import hotkey
+    assert hotkey.parse({"code": "KeyQ", "ctrl": True}) == (12, 4096)
+    assert hotkey.parse({"code": "KeyV", "alt": True, "shift": True}) == (9, 2560)
+    assert hotkey.parse({"code": "F6"}) == (97, 0)
+    for bad in (None, "", {}, {"code": "KeyQ"}, {"code": "KeyQ", "shift": True}, {"code": "Escape", "ctrl": True}):
+        assert hotkey.parse(bad) is None, bad
+
+
 if __name__ == "__main__":
     for n, f in list(globals().items()):
         if n.startswith("test_"):

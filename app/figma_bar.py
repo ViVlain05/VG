@@ -26,7 +26,8 @@ SIDE = 346                                 # see-through room to the left of the
 LEFT = -TOOLBAR / 2 - 8 - 48 - M           # 8 pt clear of the toolbar
 HOME = {"bar": (LEFT, 76 - M), "star": (LEFT, 12 - M)}               # left edge from the window's centre, bottom from its bottom
 _s: dict = {"ok": None, "open": False, "busy": False, "news": False, "h": 71 - 20 + 2 * M, "rect": None, "fake": None,
-            "agent": {}, "shown": {"star": False, "bar": False}, "timer": None, "moved": 0, "hot": [], "left": None, "mouse": None, "mon": []}
+            "agent": {}, "shown": {"star": False, "bar": False}, "timer": None, "moved": 0, "hot": [], "left": None, "mouse": None, "mon": [],
+            "cap": False, "keybad": False}
 _p: dict = {}                              # "star" / "bar" -> {"panel", "view"}; plus the handler object (kept alive here)
 _cls: dict = {}
 
@@ -143,7 +144,7 @@ def _mouse(e) -> None:
     if not _s["shown"]["bar"]:
         return
     _aim()
-    if e.type() == 1:                                                   # a click in Figma closes the menu
+    if e.type() == 1:                                                   # a click in Figma: the menu closes, the chat folds
         _js("bar", "window.vg && vg.away()")
 
 
@@ -239,6 +240,7 @@ def _tick() -> None:
     if a is None and not figma.agents_alive():
         _timer(False)
     r = _figma_rect() if a is not None else None
+    _keys(r is not None)
     if r is None:
         _show("star", False)
         _show("bar", False)
@@ -254,6 +256,19 @@ def _tick() -> None:
             _aim()
     _show("star", True)
     _show("bar", _s["open"])
+
+
+KEY = {"code": "KeyQ", "ctrl": True}         # hides and shows the bar with the chat; pref.key is the user's own, "" = none
+
+
+def _keys(on: bool) -> None:
+    """The shortcut is ours only while Figma is in front, and not while the page listens for a new one."""
+    from . import figma, hotkey
+    k = (figma.conf().get("pref") or {}).get("key", KEY) if on and not _s["cap"] else None
+    ok = hotkey.hold(k or None, lambda: _open(not _s["open"]))
+    if on and not _s["cap"] and _s["keybad"] == ok:
+        _s["keybad"] = not ok
+        _js("bar", f"window.vg && vg.key({json.dumps(ok)})")
 
 
 def _timer(on: bool) -> None:
@@ -288,6 +303,7 @@ def _tell(which: str) -> None:
 
 def _open(on: bool) -> None:
     _s["open"] = on
+    _s["cap"] = False
     if on:
         _s["news"] = False
         if _s["rect"]:
@@ -322,6 +338,9 @@ def _message(which: str, b: dict) -> None:
     elif t == "news" and not _s["open"]:
         _s["news"] = True
         _star()
+    elif t == "keys":
+        _s["cap"] = bool(b.get("capture"))
+        _keys(_s["rect"] is not None)
     elif t == "pref":
         figma.set_conf(pref=b.get("pref") or {})
     elif t == "drag":
@@ -378,7 +397,13 @@ def debug(cmd: dict) -> dict:
         if "mouse" in cmd:
             _s["mouse"] = tuple(cmd["mouse"]) if cmd["mouse"] else None
             _aim()
-        out.update(ignores=bool(_p["bar"]["panel"].ignoresMouseEvents()), hot=_s["hot"], monitors=[m is not None for m in _s["mon"]], open=_s["open"], timer=_s["timer"] is not None)
+        if cmd.get("key"):
+            from . import hotkey
+            out["key"] = hotkey.test_fire()
+        if cmd.get("click"):
+            _js("bar", "window.vg && vg.away()")
+        from . import hotkey as hk
+        out.update(held=hk._s["key"], ignores=bool(_p["bar"]["panel"].ignoresMouseEvents()), hot=_s["hot"], monitors=[m is not None for m in _s["mon"]], open=_s["open"], timer=_s["timer"] is not None)
         if not cmd.get("shot"):
             ev.set()
             return

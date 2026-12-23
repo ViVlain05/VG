@@ -326,6 +326,13 @@ def create_app() -> Flask:
         from . import ve
         return {"start": ve.api_mic_start, "stop": ve.api_mic_stop, "cancel": ve.api_mic_cancel}[what]()
 
+    @app.get("/figma/mic/setup")
+    def mic_setup():
+        """How far the speech recognition is with its download: "" = ready."""
+        from . import ve
+        why = ve.voice_setup(start=False)
+        return jsonify(ok=True, wait=why, going=why.startswith("Ставлю"))
+
     @app.post("/figma/send")
     def send():
         from . import cc

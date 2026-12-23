@@ -51,6 +51,38 @@ def test_crash_is_fast():
     assert time.time() - t0 < 20
 
 
+def test_setup_first():
+    from app import setup
+    asked, old = [], (ve._gm_installed, setup.enqueue)
+    ve._gm_installed, setup.enqueue = (lambda: False), asked.extend
+    try:
+        assert "Нужно поставить" in ve.voice_setup(start=False) and not asked
+        assert ve.voice_setup().startswith("Ставлю") and "gm" in asked
+        setup.JOBS["gm"] = {"state": "running", "pct": 41}
+        assert "41%" in ve.voice_setup(start=False)
+        setup.JOBS["gm"] = {"state": "error", "error": "нет сети"}
+        assert "нет сети" in ve.voice_setup(start=False)
+    finally:
+        ve._gm_installed, setup.enqueue = old
+        setup.JOBS.pop("gm", None)
+
+
+def test_uv_not_uvx():
+    """uv's archive has uvx first; the file named exactly uv must be taken, and an old wrong one thrown away."""
+    import io
+    import tarfile
+    from app import setup
+    tgz = TMP / "uv.tar.gz"
+    with tarfile.open(tgz, "w:gz") as t:
+        for n, b in (("x/uvx", b"wrong"), ("x/uv", b"right")):
+            i = tarfile.TarInfo(n); i.size = len(b); t.addfile(i, io.BytesIO(b))
+    setup._fetch_bin("uv", tgz.as_uri(), "tar", lambda p: None)
+    f = setup.BIN / setup.exe("uv")
+    assert f.read_bytes() == b"right"
+    setup._drop_fake_uv()
+    assert not f.exists()
+
+
 if __name__ == "__main__":
     for n, f in list(globals().items()):
         if n.startswith("test_"):

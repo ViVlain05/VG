@@ -72,6 +72,20 @@ def _venv_py(name: str) -> Path:
     return ROOT / name / ("Scripts/python.exe" if IS_WIN else "bin/python")
 
 
+def _drop_fake_uv() -> None:
+    """VG up to 1.2.1.2 saved uvx (0.3 MB) under the name uv: throw it away so the real one (tens of MB) is downloaded."""
+    p = BIN / exe("uv")
+    try:
+        if p.is_file() and 0 < p.stat().st_size < 3_000_000:
+            p.unlink()
+            log("[setup] wrong uv removed")
+    except OSError:
+        pass
+
+
+_drop_fake_uv()
+
+
 def _bin(name: str) -> str | None:
     p = BIN / exe(name)
     if p.exists():
@@ -197,6 +211,8 @@ def gm_complete() -> bool:
         return False
     if (root / ".vg-ok").exists():
         return True
+    if not (Path.home() / ".cache" / "gigaam" / "v3_e2e_rnnt.ckpt").exists():      # 2026-12-24: packages in, model still downloading
+        return False
     venv = root / ".venv"
     return any(venv.glob("Lib/site-packages/torch/__init__.py")) or any(venv.glob("lib/python*/site-packages/torch/__init__.py"))
 
@@ -552,6 +568,16 @@ def _install(key: str, j: dict) -> None:
         raise RuntimeError("этот компонент появится в следующем обновлении")
 
 
+def _meter(d: Path, total: float, j: dict, lo: int, hi: int, msg: str) -> threading.Event:
+    stop = threading.Event()
+
+    def loop():
+        while not stop.wait(2):
+            j.update(pct=min(hi, lo + int((hi - lo) * _dir_bytes(d) / total)), msg=msg)
+    threading.Thread(target=loop, daemon=True).start()
+    return stop
+
+
 GIGA_REPO = "https://github.com/salute-developers/GigaAM/archive/7447938d791c4f3e643386ee22c33777004293a5.tar.gz"
 
 
@@ -580,8 +606,12 @@ def _install_gm(j: dict) -> None:
     _run([uv, "pip", "install", "--python", gm.GIGA_PY, "-e", f"{root}[torch]", "flask", "soundfile"], j)
     win_msvc(uv, gm.GIGA_PY, j)
     j.update(pct=70, msg="качаю модель")
-    r = subprocess.run([gm.GIGA_PY, "-c", "import transcribe; transcribe.ensure_weights()"], cwd=str(root),
-                       capture_output=True, text=True, env=base_env(), timeout=3600)
+    stop = _meter(Path.home() / ".cache" / "gigaam", 449e6, j, 70, 99, "качаю модель")
+    try:
+        r = subprocess.run([gm.GIGA_PY, "-c", "import transcribe; transcribe.ensure_weights()"], cwd=str(root),
+                           capture_output=True, text=True, env=base_env(), timeout=3600)
+    finally:
+        stop.set()
     if r.returncode != 0:
         tail = (r.stderr or r.stdout or "").strip().splitlines()[-1:] or [""]
         log("[setup] gigaam weights:", tail[0][:300])
@@ -723,7 +753,10 @@ def _fetch_bin(name: str, url: str, how: str, progress) -> None:
         tmp.unlink()
     else:
         with tarfile.open(tmp) as t:
-            member = next(m for m in t.getmembers() if m.isfile() and Path(m.name).name.startswith(name))
+            files = [m for m in t.getmembers() if m.isfile() and Path(m.name).name.startswith(name)]
+            # the exact name first: uv's archive begins with uvx, which was saved as uv and called itself until «Argument
+            # list too long» (2026-12-24: nothing with Python could be installed on a Mac without Homebrew)
+            member = next((m for m in files if Path(m.name).name == name), files[0])
             out.write_bytes(t.extractfile(member).read())
         tmp.unlink()
     if not IS_WIN:

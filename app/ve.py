@@ -1881,9 +1881,32 @@ def _warm_gm() -> None:
 def _gm_installed() -> bool:
     try:
         from . import setup
+        if (setup.JOBS.get("gm") or {}).get("state") in ("queued", "running"):     # a worker now would download the model twice
+            return False
         return setup.gm_complete()
     except Exception:
         return False
+
+
+def voice_setup(start: bool = True) -> str:
+    """"" = speech can be recognised here. Otherwise what is missing gets installed and this says how far it is. On every
+    system (2026-12-24: the Mac had no such check — a fresh Mac recorded, waited 90 s for an engine it didn't have and gave
+    an error)."""
+    need = [k for k, ok in (("tools", which("ffmpeg")), ("gm", _gm_installed())) if not ok]
+    if not need:
+        return ""
+    from . import setup
+    jobs = [setup.JOBS.get(k) or {} for k in need]
+    run = next((j for j in jobs if j.get("state") == "running"), None)
+    what = "распознавание речи"
+    if run or any(j.get("state") == "queued" for j in jobs):
+        return f"Ставлю {what}: {int((run or {}).get('pct') or 0)}%. Когда закончится, нажми микрофон ещё раз"
+    err = next((str(j["error"]) for j in jobs if j.get("error")), "")
+    if not start:
+        return f"Не получилось поставить {what}: {err}" if err else f"Нужно поставить {what}"
+    log("[mic] installing", need)
+    setup.enqueue(need)
+    return f"Ставлю {what} (около 1,3 ГБ, один раз). Когда закончится, нажми микрофон ещё раз" + (f". Прошлая попытка: {err}" if err else "")
 
 
 @bp.post("/api/mic/start")
@@ -1894,29 +1917,17 @@ def api_mic_start():
         if not (request.get_json(silent=True) or {}).get("web"):
             return jsonify(ok=False, error="Голосовой ввод здесь пока не работает. Можно надиктовать "
                                            "встроенным голосовым вводом Windows (Win + H)")
-        if not _gm_installed():          # 2026-12-08: put GigaAM in right away instead of sending the user to GM
-            from . import setup
-            busy = (setup.JOBS.get("gm") or {}).get("state") in ("queued", "running")
-            err = ((setup.JOBS.get("gm") or {}).get("error") or "") if not busy else ""
-            if not busy:
-                setup.enqueue(["gm"])
-            return jsonify(ok=False, error=("Распознавание речи (GigaAM) ещё ставится — прогресс в кружке сверху"
-                                            if busy else "Ставлю распознавание речи GigaAM (~1,3 ГБ) — прогресс в кружке "
-                                            "сверху. Когда закончится, нажми микрофон ещё раз")
-                           + (f". Прошлая попытка: {err}" if err else ""))
-        if not which("ffmpeg"):          # 2026-12-10: without ffmpeg the recording can't become WAV -> no text at all
-            from . import setup
-            st = (setup.JOBS.get("tools") or {}).get("state")
-            if st not in ("queued", "running"):
-                setup.enqueue(["tools"])
-            log("[mic] no ffmpeg, installing tools")
-            return jsonify(ok=False, error="Докачиваю ffmpeg для голосового ввода — прогресс в кружке сверху. "
-                                           "Когда закончится, нажми микрофон ещё раз")
+        why = voice_setup()
+        if why:
+            return jsonify(ok=False, wait=True, error=why)
         _mic.clear()
         _warm_gm()
         return jsonify(ok=True, web=True)
     if not mic_available():
         return jsonify(ok=False, error="Микрофон ещё не подключён. Пока можно надиктовать через диктовку macOS (дважды Fn)")
+    why = voice_setup()
+    if why:
+        return jsonify(ok=False, wait=True, error=why)
     MIC_DIR.mkdir(parents=True, exist_ok=True)
     for f in MIC_DIR.iterdir():
         f.unlink(missing_ok=True)

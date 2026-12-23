@@ -1576,7 +1576,7 @@ body.mode-cc.cc-panel-open .ccsk { opacity:1; transform:none; pointer-events:aut
 .tcard.plan .vname { font-size:15px; color:#cfcfcf; }
 .tcard.plan .tctl { margin:0; gap:4px; align-items:center; }
 .tcard.plan .tctl .ib { width:36px; height:36px; border-radius:11px; }
-.tcard.plan .tspin { display:block; width:18px; height:18px; margin-right:9px; border-radius:50%;
+.tcard.plan .tspin { display:block; position:static; flex:none; width:18px; height:18px; margin-right:9px; border-radius:50%;
   border:2px solid rgba(255,255,255,.12); border-top-color:#d6d6d6; animation:vspin .7s linear infinite; }
 #ve-wrap { transition:opacity .28s ease, transform .32s cubic-bezier(.2,.8,.2,1), filter .28s ease; }
 #ve-wrap.ups-away { opacity:0; transform:scale(.97); filter:blur(6px); pointer-events:none; }
