@@ -76,7 +76,7 @@ function renderPanel() {
   if (!L.options.length) L.innerHTML = (S.lufs_choices || [-14, -16, -19, -23]).map(v => `<option value="${v}">${v} LUFS${v === -16 ? " · подкаст" : v === -14 ? " · YouTube/Spotify" : v === -19 ? " · моно-подкаст" : " · ТВ (EBU R128)"}</option>`).join("");
   L.value = String(s.lufs ?? -16);
   $("optVideo").checked = s.video !== false;
-  $("outTxt").textContent = s.out_mode === "folder" && s.out_dir ? s.out_dir.replace(/^\/Users\/[^/]+/, "~") : "рядом с исходником · «VG VC дата»";
+  $("outTxt").textContent = s.out_mode === "folder" && s.out_dir ? s.out_dir.replace(/^\/Users\/[^/]+/, "~") : "рядом с исходником";
 }
 function onSlide(e) {
   const inp = e.target, v = +inp.value;

@@ -52,7 +52,8 @@ class H(BaseHTTPRequestHandler):
             j = json.loads(b)
             if j["code"] != "ABC123":
                 return self._j(403, {"detail": "Код неверный или устарел — попроси новый"})
-            return self._j(200, {"token": TOK, "device": "d1", "name": j["name"]})
+            SEEN["auth"] = self.headers.get("Authorization")
+            return self._j(200, {"token": None if SEEN["auth"] else TOK, "device": "d1", "name": j["name"], "claude": SEEN.get("claude", True)})
         if not self._auth():
             return
         if self.path == "/hub/projects":
@@ -101,8 +102,14 @@ def test_pair():
     assert not cc.guest()
     eng = {e["key"]: e for e in cc._engines_public()["engines"]}
     assert eng["claude"]["soon"]
+    SEEN["claude"] = False                                  # a plain code: the server and feedback, no Claude Code
     r = C.post("/api/hub/pair", json={"code": f"abc123@{HOST}", "name": "Neo"}).get_json()
-    assert r["ok"] and r["name"] == "Neo", r
+    assert r["ok"] and not r["claude"] and hub.connected() and not cc.guest(), r
+    assert {e["key"]: e for e in cc._engines_public()["engines"]}["claude"]["soon"]
+    assert C.get("/api/feedback").get_json()["on"]
+    SEEN["claude"] = True                                   # then a Claude code: the same device, its token stays
+    r = C.post("/api/hub/pair", json={"code": f"abc123@{HOST}"}).get_json()
+    assert r["ok"] and r["name"] == "Neo" and r["claude"] and SEEN["auth"] == "Bearer " + TOK, r
     assert cc.guest() and hub.cfg()["token"] == TOK
     eng = {e["key"]: e for e in cc._engines_public()["engines"]}
     assert eng["claude"]["ready"]
@@ -146,7 +153,7 @@ def test_bars():
     html = (T.ROOT / "app" / "static" / "index.html").read_text()
     assert 'data-k="storage"' in html and 'id="pairm"' in html and 'id="set-hub"' in html
     r = C.post("/api/hub/leave", json={}).get_json()
-    assert r["ok"] and not cc.guest()
+    assert r["ok"] and not cc.guest() and not C.get("/api/feedback").get_json()["on"]
     print("bars ok")
 
 

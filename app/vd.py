@@ -854,9 +854,9 @@ def api_split():
     from . import vd_task
     data = request.get_json(silent=True) or {}
     r = vd_task.split_input(data.get("text") or "")
-    it = vd_task.intent(r["task"]) if r["task"] else {"quality": None, "all": False, "rest": ""}
+    it = vd_task.intent(r["task"]) if r["task"] else {"quality": None, "all": False, "rest": "", "cover": False, "video": True}
     return jsonify(ok=True, links=r["links"], task=r["task"], quality=it["quality"],
-                   quality_label=vd_task.quality_label(it["quality"]), all=it["all"])
+                   quality_label=vd_task.quality_label(it["quality"]), all=it["all"], cover=it["cover"], video=it["video"])
 
 
 def cover_candidates(info: dict) -> list[str]:

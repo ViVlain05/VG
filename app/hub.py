@@ -81,8 +81,9 @@ def _admin(path: str, method: str = "GET", body=None, timeout: float = 30) -> di
     return _json(_req(base + path, method, body, {"x-token": pc_remote.token()}, timeout))
 
 
-def new_code() -> dict:
-    return _admin("/hub/admin/code", "POST", {})
+def new_code(b: dict) -> dict:
+    """What the person gets: {claude, budget_pct, drive_gb}."""
+    return _admin("/hub/admin/code", "POST", {"claude": bool(b.get("claude")), **{k: b[k] for k in ("budget_pct", "drive_gb") if k in b}})
 
 
 def devices() -> dict:
@@ -103,6 +104,12 @@ def connected() -> bool:
     return bool(cfg())
 
 
+def claude_on() -> bool:
+    """Connected AND allowed to use Claude Code there: that takes a code of its own (Dima, 2026-12-25)."""
+    c = cfg()
+    return bool(c) and c.get("claude", True)
+
+
 def parse_pair(s: str) -> tuple[str, str]:
     """«K7P4QX@desktop.tail1234.ts.net» (or a full https link) -> (code, base url)."""
     s = (s or "").strip().replace(" ", "")
@@ -116,11 +123,15 @@ def parse_pair(s: str) -> tuple[str, str]:
 
 def pair(pair_str: str, name: str) -> dict:
     code, url = parse_pair(pair_str)
-    name = (name or "").strip()[:40]
+    old = cfg()
+    old = old if old.get("url") == url else {}           # already connected there: the code adds Claude Code to this device
+    name = (name or old.get("name") or "").strip()[:40]
     if not name:
         raise HubError("Назови устройство")
-    j = _json(_req(url + "/hub/pair", "POST", {"code": code, "name": name}))
-    c = {"url": url, "token": j["token"], "device": j["device"], "name": j["name"], "since": time.time()}
+    j = _json(_req(url + "/hub/pair", "POST", {"code": code, "name": name},
+                   {"Authorization": "Bearer " + old["token"]} if old else None))
+    c = {"url": url, "token": j.get("token") or old["token"], "device": j["device"], "name": j["name"],
+         "claude": j.get("claude", True), "since": old.get("since") or time.time()}
     CFG.parent.mkdir(parents=True, exist_ok=True)
     write_json(CFG, c)
     try:
@@ -152,6 +163,9 @@ def me(max_age: float = 30) -> dict:
     try:
         d = _json(_g("/hub/me", timeout=20))
         d["online"] = True
+        c = cfg()
+        if c and "claude" in d and d["claude"] != c.get("claude", True):       # given or taken away by the owner
+            write_json(CFG, {**c, "claude": d["claude"]})
     except HubError as e:
         d = {"online": False, "error": str(e), **((v or (0, {}))[1])}
         d["online"] = False
@@ -175,7 +189,7 @@ def me_cached() -> dict:
 
 def models() -> list[dict]:
     """The Claude models the plan has now: [{id, name, ctx}] — from the server, as a guest or as its owner."""
-    d = _json(_g("/hub/models", timeout=60)) if connected() else _admin("/hub/models", timeout=60)
+    d = _json(_g("/hub/models", timeout=60)) if claude_on() else _admin("/hub/models", timeout=60)
     return d.get("models") or []
 
 
@@ -230,7 +244,7 @@ def public() -> dict:
     if not c:
         return {"connected": False}
     m = me_cached()
-    return {"connected": True, "name": c["name"], "url": c["url"], "host": c["url"].split("//", 1)[-1],
+    return {"connected": True, "claude": c.get("claude", True), "name": c["name"], "url": c["url"], "host": c["url"].split("//", 1)[-1],
             "online": m.get("online"), "storage": m.get("storage"), "budget": m.get("budget"), "five": m.get("five"),
             "limits": m.get("limits")}
 
@@ -243,7 +257,7 @@ def _err(e: Exception, code: int = 400):
 @bp.post("/api/hub/code")
 def api_code():
     try:
-        return jsonify(ok=True, **new_code())
+        return jsonify(ok=True, **new_code(request.get_json(silent=True) or {}))
     except HubError as e:
         return _err(e)
 
@@ -269,7 +283,7 @@ def api_pair():
     b = request.get_json(silent=True) or {}
     try:
         c = pair(b.get("code") or "", b.get("name") or "")
-        return jsonify(ok=True, name=c["name"], hub=public())
+        return jsonify(ok=True, name=c["name"], claude=c["claude"], hub=public())
     except HubError as e:
         return _err(e)
 

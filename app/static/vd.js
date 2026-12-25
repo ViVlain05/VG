@@ -84,6 +84,12 @@ async function applyTask(text) {
   if (!cur) return;
   const r = await api("/api/task", { token, text });
   if (!r.ok) { toast((r.error || "Не понял задачу") + " — выбери сам"); task = null; hintUi(); return; }
+  if (r.cover) {                               // «скачать обложку»: the picture right away; the video too only when asked
+    const c = await api("/api/cover", { token }).catch(e => ({ ok: false, error: String(e) }));
+    toast(c.ok ? "Обложка сохранена: " + c.name : c.error || "Обложка не скачалась");
+    refreshFoot();
+    if (!r.video) { task = null; hintUi(); return; }
+  }
   const t = r.trim;
   if (t && !cur.duration && t.end == null) { toast("Сайт не сообщил длину видео — кусок не выбрать"); }
   task = { text, understood: t ? t.understood : "", ambiguous: !!(t && t.ambiguous), notes: (t && t.notes) || [], source: t && t.source,
@@ -365,7 +371,7 @@ function insertAtCursor(inp, txt) {
 let batch = null;
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 async function runBatch(sp) {
-  const B = batch = { items: sp.links.map((url, i) => ({ i, url, state: "look", pct: 0 })), task: sp.task, auto: sp.quality != null };
+  const B = batch = { items: sp.links.map((url, i) => ({ i, url, state: "look", pct: 0 })), task: sp.task, auto: sp.quality != null, cover: !!sp.cover, only: !!sp.cover && !sp.video };
   $("search").classList.add("leave");
   setTimeout(() => { $("search").classList.add("hidden"); $("batch").classList.remove("hidden"); }, 230);
   $("bTitle").textContent = `${B.items.length} видео` + (sp.task ? ` · «${sp.task}»` : "");
@@ -419,6 +425,14 @@ async function bLook(B, it) {
     if (batch !== B) return;
     if (!d.ok) { it.state = "err"; it.err = d.error || "Не получилось"; return bRow(it); }
     it.info = d; it.token = d.token;
+    if (B.cover) {
+      const c = await api("/api/cover", { token: d.token }).catch(e => ({ ok: false, error: String(e) }));
+      if (batch !== B) return;
+      if (c.ok) it.cover = true;
+      else if (B.only) { it.state = "err"; it.err = c.error || "Обложка не скачалась"; bRow(it); return bTotal(B); }
+      else it.warn = c.error;
+      if (B.only) { it.state = "done"; bRow(it); return bTotal(B); }
+    }
     if (B.task) {
       const r = await api("/api/task", { token: d.token, text: B.task });
       if (r.ok) {
@@ -442,7 +456,8 @@ function bRow(it) {
   if (it.warn) meta.push(`<span class="w">${esc(it.warn)}</span>`);
   if (it.state === "dl") meta.push(it.pct ? Math.floor(it.pct) + "%" : "Подготовка…");
   if (it.state === "queued") meta.push("в очереди");
-  if (it.state === "done") meta.push("Готово" + (it.size ? " · " + fmtSize(it.size) : ""));
+  if (it.cover) meta.push("Обложка сохранена");
+  if (it.state === "done" && !batch?.only) meta.push("Готово" + (it.size ? " · " + fmtSize(it.size) : ""));
   const th = d && d.thumb ? `style="background-image:url('${esc(d.thumb)}')"` : "";
   el.innerHTML = `<div class="bth" ${th}></div><div class="btx"><span class="bt">${esc(d ? d.title : it.url)}</span><span class="bm">${meta.join(" · ")}</span>
     ${it.state === "ready" && !batch?.auto && d ? '<div class="bqs"></div>' : '<div class="ibar2"><i></i></div>'}</div>
@@ -453,13 +468,13 @@ function bRow(it) {
   if (qs) d.options.forEach(o => { const b = document.createElement("button"); b.textContent = o.label; b.onclick = () => bDownload(batch, it, o.key); qs.appendChild(b); });
 }
 function bTotal(B) {
-  const live = B.items.filter(it => B.auto ? (it.pick || it.state === "look") : it.started);   // failed items stay in the count
+  const live = B.only ? B.items : B.items.filter(it => B.auto ? (it.pick || it.state === "look") : it.started);   // failed items stay in the count
   const done = B.items.filter(it => it.state === "done").length;
   const pct = live.length ? live.reduce((a, it) => a + (it.state === "done" ? 100 : it.pct || 0), 0) / live.length : 0;
   const errs = B.items.filter(it => it.state === "err").length;
   $("bFill").style.width = pct.toFixed(1) + "%";
   $("bRetryAll").classList.toggle("hidden", !errs || B.running || B.items.some(it => ["look", "dl", "queued"].includes(it.state)));
-  $("bTotal").textContent = (B.auto || live.length ? `${done} из ${live.length || B.items.length} готово · ${Math.floor(pct)}%` : "выбери качество у каждого") + (errs ? ` · ошибок: ${errs}` : "");
+  $("bTotal").textContent = (B.auto || B.only || live.length ? `${done} из ${live.length || B.items.length} готово · ${Math.floor(pct)}%` : "выбери качество у каждого") + (errs ? ` · ошибок: ${errs}` : "");
   const left = B.items.some(it => ["look", "dl", "queued"].includes(it.state));
   $("bDone").classList.toggle("hidden", left || !done);
 }

@@ -188,6 +188,62 @@ def test_talks():
     assert get("/figma/limits")["ok"]
 
 
+def test_files():
+    """A photo, a video and a text dropped on the bar: prepared copies for the AI, the originals for the plugin, closer frames."""
+    import shutil
+    import subprocess
+    from app import board, figma_files as ff, ve
+    if not shutil.which(board._tool("ffmpeg")):
+        return
+    ve.voice_setup = lambda start=True: "нет"
+    d = Path(TMP) / "src"
+    d.mkdir()
+    mk = lambda *a: subprocess.run([board._tool("ffmpeg"), "-y", "-v", "error", *a], check=True)
+    mk("-f", "lavfi", "-i", "testsrc=s=5000x3000", "-frames:v", "1", str(d / "фото 1.png"))
+    mk("-f", "lavfi", "-i", "testsrc=s=360x640:d=8:r=25", "-f", "lavfi", "-i", "sine=d=8", "-shortest", str(d / "рилс.mp4"))
+    (d / "logo.svg").write_text("<svg/>", encoding="utf-8")
+    (d / "bad.jpg").write_text("нет", encoding="utf-8")
+    items = [ff.add_path(str(d / n)) for n in ("фото 1.png", "рилс.mp4", "logo.svg", "bad.jpg")]
+    H = lambda path, **k: c.post(path, base_url=BASE, headers=TOK, **k).json
+    up = H("/figma/file?name=%D1%84.jpg", data=(d / "фото 1.png").read_bytes(), content_type="application/octet-stream")["file"]
+    assert not H("/figma/file?name=a.exe", data=b"x", content_type="application/octet-stream")["ok"]
+    end = time.time() + 60
+    while any(ff.get(x["id"])["state"] == "prep" for x in items + [up]) and time.time() < end:
+        time.sleep(0.1)
+    st = [ff.get(x["id"]) for x in items + [up]]
+    assert [m["state"] for m in st] == ["ready", "ready", "ready", "error", "ready"], st
+    assert max(st[0]["w"], st[0]["h"]) <= 4096 and max(board._probe(Path(st[0]["view"][0]))[:2]) == 1568
+    assert sum(len(s["times"]) for s in st[1]["sheets"]) == 24 and st[1]["sheets"][0]["cols"] == 6 and "не установлено" in st[1]["nosay"]
+    assert all(m["thumb"] for m in st[:2]) and "src" not in ff.public(st[0])
+    nums = [{"id": x["id"], "n": i + 1} for i, x in enumerate(items)]
+    text, paths = ff.ask_text(nums)
+    assert "1. «фото 1.png»" in text and "3. «logo.svg»" in text and "bad.jpg" not in text and len(paths) == 4 and all(Path(p).is_file() for p in paths)
+    assert set(ff.data_for("const a = await img(1); await text( 3 )", nums)) == {"1", "3"} and set(ff.data_for("for (const n of [1]) await img(n)", nums)) == {"1", "4"}
+    said, more = ff.look("2 1 3.5", nums)
+    assert "0:01.0–0:03.5" in said and len(more) == 2 and "Ошибка" in ff.look("1 0 2", nums)[0] and "Ошибка" in ff.look("чушь", nums)[0]
+    assert figma.split_answer("Смотрю.\n```frames\n2 1 3.5\n```") == {"say": "Смотрю.", "code": "", "look": "2 1 3.5"}
+    calls, old = [], (cc.hidden_turn, cc.hidden_result)
+    cc.hidden_turn, cc.hidden_result = (lambda text, **k: calls.append((text, k)) or "c1"), (lambda cid: {"state": "done", "text": ""})
+    try:
+        s = lambda **b: H("/figma/send", json=b)
+        assert s(text="разбери", context="CTX", files=nums[1:2], all=nums, images=[{"id": "1:2", "name": "Реф", "b64": PNG}] * 2)["ok"]
+        t, k = calls[-1]
+        assert "«Реф» id=1:2" in t and "1. «фото 1.png»" in t and t.endswith("Запрос: разбери") and len(k["files"]) == 6       # a new session: every file
+        s(chat="c1", text="ещё", files=nums[2:3], all=nums)
+        assert "фото 1" not in calls[-1][0] and len(calls[-1][1]["files"]) == 1
+        s(chat="c1", look="2 0 1", all=nums)
+        assert calls[-1][0].startswith("Кадры «рилс.mp4»") and len(calls[-1][1]["files"]) == 2
+    finally:
+        cc.hidden_turn, cc.hidden_result = old
+    tk = lambda **b: H("/figma/talk", json=b)
+    assert tk(id="ffffffff", title="Файлы", files=[x["id"] for x in items], lines=[{"c": "user", "t": "", "f": [items[0]["id"]]}])["ok"]
+    r = c.get("/figma/talk?id=ffffffff", base_url=BASE, headers=TOK).json
+    assert r["files"][0]["thumb"] and r["talk"]["lines"][0]["f"] == [items[0]["id"]]
+    tk(id="ffffffff", drop=True)
+    assert ff.get(items[0]["id"]) is None and (d / "рилс.mp4").exists() and ff.get(up["id"])               # copies go, originals stay
+    assert ff.get("../x") is None
+
+
 def test_shortcut():
     from app import hotkey
     assert hotkey.parse({"code": "KeyQ", "ctrl": True}) == (12, 4096)

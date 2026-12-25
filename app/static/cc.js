@@ -716,7 +716,7 @@ function workHtml(c) {
   if (!has) {      // nothing from Claude yet (e.g. waiting for the backend): just the star and the status
     const line = c.status === "error" ? (c.status_text || "Ошибка") : c.status === "waiting_backend" ? (c.status_text || "Ожидает подключения Claude Code") : (run.action || c.status_text || "Работает");
     return `<div class="cc-work idle${c.status === "error" ? " err" : ""}"><div class="top"><span class="tog">${I.spark}</span><span class="act">${esc(line)}</span></div>
-      ${c.status === "waiting_backend" && engineOf(c) === "claude" ? `<div class="sub">Сообщение сохранено · ${c.wait === "pc_vpn" ? "отправлю сам, как только на серваке поднимется VPN" : c.wait === "vm_vpn" ? "отправлю сам, как только в виртуалке включится VPN CA/US" : c.device === "hub" ? "отправлю на сервер" : "отправлю, когда Claude Code будет готов"}</div>` : ""}
+      ${c.status === "waiting_backend" && engineOf(c) === "claude" ? `<div class="sub">Сообщение сохранено · ${c.wait === "pc_vpn" ? "отправлю сам, как только на серваке поднимется VPN" : c.wait === "vm_off" ? "отправлю сам, как только включишь виртуалку. Можно писать ещё и в другие чаты" : c.wait === "login" ? "отправлю сам, как только войдёшь. Окно входа откроется в виртуалке" : c.wait === "turn" ? "отправлю сразу после этого ответа" : c.wait === "app" ? "отправлю сам, как только приложение закончит" : c.wait === "vm_vpn" ? "отправлю сам, как только в виртуалке включится VPN CA/US" : c.device === "hub" ? "отправлю на сервер" : "отправлю, когда Claude Code будет готов"}</div>${c.wait === "login" ? '<div class="cont"><button class="btn cc-cont" data-cclogin="1">Войти</button></div>' : ""}` : ""}
       ${c.status === "running" && engineOf(c) === "local" && /Запускаю модель/.test(run.action || "") ? '<div class="sub">Local AI загружается в память — обычно до минуты</div>' : ""}${ctxHtml(c)}</div>`;
   }
   const pct = Math.round(run.pct), todos = run.todos || [];
@@ -884,10 +884,19 @@ function renderConv() {
   const top = box.scrollTop;
   if (convFor !== cur) { editing = null; setReply(null); }
   const edVal = box.querySelector("textarea.cc-edit")?.value;      // a poll mid-edit keeps what's typed
+  // What is already on screen stays as it is: rebuilding it replayed every message's entrance animation each few
+  // seconds while anything ran (Dima, 2026-12-25). Only new or changed pieces are made, and changed ones come in quietly.
+  const old = new Map();
+  if (convFor === cur) [...box.children].forEach(el => { if (el._key) old.set(el._key, el); });
+  const row = [];
+  const put = (key, sig, el) => { el._key = key; el._sig = sig; if (old.has(key)) el.classList.add("still"); row.push(el); };
   convFor = cur;
-  box.innerHTML = "";
   const c = cur && chatOf(cur);
+  const busyNow = !!c && c.status === "running";
   msgs.forEach(m => {
+    const sig = editing === m.id ? null : JSON.stringify([m, busyNow, m.kind === "compact" && c ? [c.pending, c.compacting, c.status] : 0]);
+    const had = old.get("m" + m.id);
+    if (had && sig && had._sig === sig) { row.push(had); return; }
     const el = document.createElement("div");
     el.className = "cc-msg " + (m.role === "user" ? "u" : "a");
     if (m.role === "user" && editing === m.id) {
@@ -918,13 +927,22 @@ function renderConv() {
       if (m.role === "assistant") el.insertAdjacentHTML("beforeend", msgActs(m));
     }
     if (m.role === "user" || m.role === "assistant") wireMsg(el, m);
-    box.appendChild(el);
+    put("m" + m.id, sig, el);
   });
-  if (c && c.status !== "done") {
+  const work = c && c.status !== "done" ? workHtml(c) : "";
+  if (work && old.get("work")?._sig === work) row.push(old.get("work"));
+  else if (work) {
     const el = document.createElement("div");
     el.className = "cc-msg a";
-    el.innerHTML = workHtml(c);
-    box.appendChild(el);
+    el.innerHTML = work;
+    put("work", work, el);
+    const lb = el.querySelector("[data-cclogin]");
+    if (lb) lb.onclick = async () => {
+      lb.disabled = true;
+      const r = await api("/api/claude-login", {}).catch(e => ({ ok: false, error: String(e) }));
+      toast(r.ok ? "Окно входа открыто в виртуалке" : r.error);
+      lb.disabled = false;
+    };
     const cb = el.querySelector("[data-cont]");
     if (cb) cb.onclick = async () => {
       cb.disabled = true;
@@ -938,8 +956,11 @@ function renderConv() {
     const w = el.querySelector(".cc-work[data-c]");
     if (w) w.querySelector(".tog").onclick = () => { w.classList.toggle("open"); w.classList.contains("open") ? openWork.add(c.id) : openWork.delete(c.id); };
   }
-  if (c && c.question) box.appendChild(questionCard(c));
+  if (c && c.question) row.push(questionCard(c));
   else Q = null;
+  const stay = new Set(row);
+  [...box.childNodes].forEach(n => { if (!stay.has(n)) n.remove(); });
+  row.forEach((el, i) => { if (box.childNodes[i] !== el) box.insertBefore(el, box.childNodes[i] || null); });
   box.scrollTop = stick ? box.scrollHeight : top;      // reading/watching above: don't yank to the bottom
 }
 
@@ -1053,7 +1074,9 @@ function renderLimits() {
 }
 
 /* live refresh while something runs */
-let pollT = null, lastSig = "";
+let pollT = null, lastSig = "", lastTree = "";
+/* what the list on the left shows: it is drawn again only when this changes */
+const treeSig = () => JSON.stringify([cur, S.settings.project, S.settings.engine, S.projects, S.chats.map(c => [c.id, c.title, c.project, !!c.archived, c.engine, c.device, c.cwd, ACTIVE(c) ? Math.round(c.run.pct) : -1])]);
 function poll() {
   clearTimeout(pollT);
   if (VG.mode !== "cc") return;
@@ -1063,16 +1086,18 @@ function poll() {
     try {
       const r = await api("/api/state");
       if (r.ok) {
-        const sig = JSON.stringify([r.limits, r.local, r.chats.map(c => [c.id, c.status, c.run, !!c.question, c.rules, c.folds, c.notes, c.plan, c.ctx])]);
+        const sig = JSON.stringify([r.limits, r.local, r.projects.length, r.chats.map(c => [c.id, c.title, c.archived, c.updated, c.status, c.run, !!c.question, c.rules, c.folds, c.notes, c.plan, c.ctx])]);
         if (sig !== lastSig) {
           const was = cur && chatOf(cur);
           lastSig = sig; S = { settings: r.settings, projects: r.projects, chats: r.chats, limits: r.limits, local: r.local || S.local, engines: r.engines || S.engines, devices: r.devices || S.devices, grok: r.grok || S.grok, codex: r.codex || S.codex };
           const now = cur && chatOf(cur);
           if (now && (!was || was.status !== now.status || (was.updated || 0) !== (now.updated || 0)
-              || JSON.stringify([was.rules, was.folds, was.notes]) !== JSON.stringify([now.rules, now.folds, now.notes]))) {   // notes (rules / folded) too   // a reply may have landed
+              || was.app_rev !== now.app_rev || JSON.stringify([was.rules, was.folds, was.notes]) !== JSON.stringify([now.rules, now.folds, now.notes]))) {   // notes (rules / folded) too   // a reply may have landed
             const rc = await api(`/api/chat/${cur}`); if (rc.ok && cur === rc.chat.id) msgs = rc.messages || [];
           }
-          renderTree(); renderOpts(); if (cur && !Q) renderConv();
+          const ts = treeSig();
+          if (ts !== lastTree && !edit) { lastTree = ts; renderTree(); }
+          renderOpts(); if (cur && !Q) renderConv();
         }
       }
     } catch {}
@@ -1096,6 +1121,7 @@ async function openChat(id) {
   const r = await api(`/api/chat/${id}`);
   if (!r.ok) { toast(r.error); return; }
   cur = id; msgs = r.messages || [];
+  VG.panes?.ccChat(id);
   const i = S.chats.findIndex(c => c.id === id); if (i >= 0) S.chats[i] = r.chat;
   files = []; renderChips();
   setChatLayout(true, false);
@@ -1104,6 +1130,7 @@ async function openChat(id) {
 }
 function newChat(project) {
   cur = null; msgs = []; files = []; renderChips();
+  VG.panes?.ccChat("");
   if (project) api("/api/settings", { project }).then(apply);
   setChatLayout(false, true);
   $("conv").innerHTML = "";
@@ -1131,7 +1158,7 @@ async function askBridge(st) {
   if (bridgeAsked) return;
   const c = cur && chatOf(cur);
   if ((c ? engineOf(c) : st.engine || "claude") !== "claude") return;
-  const guest = VG.hub?.d?.connected ?? (await VG.api("/api/hub").catch(() => ({}))).connected;
+  const hb = VG.hub?.d?.connected !== undefined ? VG.hub.d : await VG.api("/api/hub").catch(() => ({})), guest = hb.connected && hb.claude !== false;
   const server = c ? ["pc", "hub"].includes(c.device) : !!(guest || (S.devices?.route || {}).cc === "pc");
   if (!server) return;
   const br = await VG.api("/api/bridge").catch(() => null);
@@ -1140,6 +1167,12 @@ async function askBridge(st) {
   const yes = confirm("Разрешить Claude работать на этом компьютере?\n\nClaude думает на сервере. Если разрешить, он сможет смотреть и менять файлы здесь (рабочий стол, загрузки, проекты) и запускать команды, как ты сам. Каждое его действие видно в чате.\n\nБез этого он видит только сервер. Поменять можно в Настройки → Сервер.");
   await VG.api("/api/bridge", { on: yes }).catch(() => null);
   toast(yes ? "Готово: Claude работает на этом компьютере" : "Хорошо: Claude видит только сервер");
+}
+/* what was being typed survives a restart (an update may come in the middle) */
+{
+  let t = 0;
+  $("text").addEventListener("input", () => { clearTimeout(t); t = setTimeout(() => { const v = $("text").value; v.trim() ? localStorage.setItem("cc.draft", JSON.stringify({ v, t: Date.now() })) : localStorage.removeItem("cc.draft"); }, 400); });
+  try { const d = JSON.parse(localStorage.getItem("cc.draft") || "null"); if (d && Date.now() - d.t < 864e5 && !$("text").value) { $("text").value = d.v; setTimeout(autosize, 0); } } catch {}
 }
 async function submit(e) {
   if (e) e.preventDefault();
@@ -1156,6 +1189,7 @@ async function submit(e) {
       reply: cur && reply ? { id: reply.id, quote: reply.quote || null } : null });
     if (!r.ok) { toast(r.error); return; }
     $("text").value = ""; files = []; renderChips(); autosize(); setReply(null);
+    localStorage.removeItem("cc.draft");
     S = { settings: r.settings, projects: r.projects, chats: r.chats, limits: r.limits, local: r.local || S.local, engines: r.engines || S.engines, devices: r.devices || S.devices, grok: r.grok || S.grok, codex: r.codex || S.codex };
     cur = r.chat.id; msgs = r.messages || [];
     if (first) setChatLayout(true, true);
@@ -1431,8 +1465,9 @@ VG.modes.cc = {
   reload() { load(); },                         // engines turned on/off in the gear
   renderHistory(box) { box.innerHTML = ""; },
   // the re-render waits for the slide-in (2026-12-07 lag fix): rebuilding the chat during the animation dropped frames
-  onShow() { setPanel(false); if (archView) setArchView(false); clearTimeout(this._ld); this._ld = setTimeout(() => VG.mode === "cc" && load().then(poll), 320); setTimeout(() => $("text").focus(), 120); },   // the panel starts hidden each time
-  onHide() { closeMenu(); clearTimeout(pollT); document.body.classList.remove("cc-panel-open"); document.getElementById("cc-selpop")?.classList.add("hidden"); },
+  onShow() { VG.panes?.onCc(true); setPanel(false); if (archView) setArchView(false); clearTimeout(this._ld); this._ld = setTimeout(() => VG.mode === "cc" && load().then(poll), 320); setTimeout(() => $("text").focus(), 120); },   // the panel starts hidden each time
+  current: () => cur,
+  onHide() { VG.panes?.onCc(false); closeMenu(); clearTimeout(pollT); document.body.classList.remove("cc-panel-open"); document.getElementById("cc-selpop")?.classList.add("hidden"); },
   onEscape() {
     if (menuFor) { closeMenu(); return true; }
     if (editing) { editing = null; renderConv(); return true; }

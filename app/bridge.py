@@ -55,7 +55,8 @@ def info() -> dict | None:
     if not enabled():
         return None
     name = (socket.gethostname() or "").split(".")[0] or ("Windows" if IS_WIN else "Mac")
-    return {"os": os_key(), "name": name[:60], "home": str(HOME)}
+    from . import web_hands
+    return {"os": os_key(), "name": name[:60], "home": str(HOME), "browser": web_hands.available()}
 
 
 # ------------------------------------------------------------------ execution
@@ -142,8 +143,11 @@ def list_dir(inp: dict) -> tuple[bool, str]:
     return True, f"{p}\n" + ("\n".join(rows) or "(пусто)")
 
 
-def execute(tool: str, inp: dict, upload=None) -> dict:
-    """One bridge call -> {ok, text[, name]}. upload(path) -> server file name (for upload_to_server)."""
+def execute(tool: str, inp: dict, upload=None, cid: str = "") -> dict:
+    """One bridge call -> {ok, text[, name, image]}. upload(path) -> server file name (for upload_to_server)."""
+    if tool.startswith("web_"):                      # VG's browser (app/web_hands.py)
+        from . import web_hands
+        return web_hands.execute(cid, tool, inp)
     t0 = time.time()
     try:
         if tool == "run":
@@ -209,8 +213,8 @@ class Receiver:
 class Session:
     """The bridge side of one running turn: events in, answers out through send(answer_dict)."""
 
-    def __init__(self, send, upload=None):
-        self.send, self.upload = send, upload
+    def __init__(self, send, upload=None, cid: str = ""):
+        self.send, self.upload, self.cid = send, upload, cid
         self.rx: dict[str, Receiver] = {}
 
     def _answer(self, cid: str, r: dict) -> None:
@@ -230,7 +234,7 @@ class Session:
                 except OSError as e:
                     self._answer(bid, {"ok": False, "text": str(e)})
                 return True
-            threading.Thread(target=lambda: self._answer(bid, execute(tool, inp, self.upload)), daemon=True,
+            threading.Thread(target=lambda: self._answer(bid, execute(tool, inp, self.upload, self.cid)), daemon=True,
                              name="bridge-call").start()
             return True
         if t == "vg_bridge_data":

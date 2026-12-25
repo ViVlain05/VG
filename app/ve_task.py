@@ -254,6 +254,57 @@ def default_out(inputs: list[str], text: str) -> str:
     return str(base / A.safe_name(name))
 
 
+# The result goes NEXT TO the source, no folder of its own (Dima, 2026-12-25: «чтобы я их не искал… Topaz так делает»).
+# Only steps that give a few finished files: sync / XML refer to files by path, frames and splitting make dozens.
+BESIDE = {"topaz_video", "cut", "remove_silence", "concat", "convert", "compress", "extract_audio", "normalize_audio", "speed",
+          "transcribe", "chapters", "summary"}
+
+
+def place(t: "Task") -> None:
+    """Decide where the results go: next to the sources, or into a task folder."""
+    d = t.d
+    if d.get("out_custom"):
+        return
+    was, first = d.get("beside"), None
+    if d.get("plan") and not d.get("project") and all(s["action"] in BESIDE for s in d["plan"]):
+        first = next(iter(A.expand_inputs(d["inputs"]) or text_inputs(d["inputs"])), None)
+    if first and os.access(first.parent, os.W_OK):
+        p = Path(os.path.expanduser(d["inputs"][0]))
+        d.update(beside=True, out_dir=str(p if p.is_dir() else first.parent))
+    elif was:
+        d.update(beside=False, out_dir=default_out(d["inputs"], d["text"]))
+
+
+def stage_dir(d: dict) -> Path:
+    """Work in progress: a hidden folder on the sources' disk; finished files are moved out of it, then it goes."""
+    return Path(d["out_dir"]) / f".vg_{d['id']}"
+
+
+def drop_stage(d: dict) -> None:
+    if d.get("beside") and d.get("id"):
+        shutil.rmtree(stage_dir(d), ignore_errors=True)
+
+
+def move_beside(d: dict, stage: Path, results: list[str], sources: list[Path]) -> list[str]:
+    srcs = sorted(sources, key=lambda s: -len(s.stem))
+    moved: dict[str, str] = {}
+    for r in results:
+        p = Path(r)
+        if stage not in p.parents or not p.exists():
+            continue
+        src = next((s for s in srcs if s.stem in p.stem), sources[0])
+        dst = A.unique(src.parent / p.name)
+        shutil.move(str(p), str(dst))
+        moved[r] = str(dst)
+        if A.kind_of(dst) != "other":
+            A.mark_made(dst, src)
+    for st in d["plan"]:
+        for k in ("outputs", "media", "reports"):
+            st[k] = [moved.get(x, x) for x in st.get(k) or [] if x in moved or stage not in Path(x).parents]
+    shutil.rmtree(stage, ignore_errors=True)
+    return [moved.get(r, r) for r in results]
+
+
 class Task:
     def __init__(self, d: dict):
         self.d = d
@@ -392,6 +443,7 @@ def make_plan(t: Task, brain: str = "auto") -> None:
     t.d.update(plan=[normalize_step(s) for s in plan], brain={"id": chosen, "label": av.get(chosen, {}).get("label", "Правила VG")},
                notes=notes, question=question, unknown=r["unknown"] if chosen == "rules" else [],
                inventory=inventory(inputs), links=links, state="ready", msg="", project=project_name(text))
+    place(t)
     t.save()
     auto_start(t)
 
@@ -491,7 +543,8 @@ def run_task(t: Task) -> None:
     d = t.d
     d.update(state="running", started=d.get("started") or time.time(), error=None, msg="Запускаю…")
     t.cancel_ev.clear()
-    out = Path(d["out_dir"])
+    place(t)
+    out = stage_dir(d) if d.get("beside") else Path(d["out_dir"])
     sources = A.expand_inputs(d["inputs"])
     srcset = {str(p.resolve()) for p in sources}
     for s in sources:
@@ -506,8 +559,10 @@ def run_task(t: Task) -> None:
     t0 = time.time()
     try:
         if not out.exists():
-            d["out_created"] = True             # ours: «удалить с исходниками» may remove the whole folder
+            d["out_created"] = not d.get("beside")   # ours: «удалить с исходниками» may remove the whole folder
         out.mkdir(parents=True, exist_ok=True)
+        if d.get("beside"):
+            A.hide(out)
         engine = None
         if any(A.CATALOG[s["action"]].get("needs") == "llm" and s["status"] != "done" for s in d["plan"]):
             from . import ve_text
@@ -569,9 +624,12 @@ def run_task(t: Task) -> None:
             t.logl(f"✓ {i + 1}. {st['label']}: {len(outs)} файл(ов)")
             t.save()
         final = [str(x) for x in cur if str(Path(x).resolve()) not in srcset]
-        d.update(state="done", pct=100.0, eta=None, msg="Готово", results=final + [r for r in results if r not in final],
-                 finished=time.time())
-        _write_report(t, out)
+        final += [r for r in results if r not in final]
+        if d.get("beside"):
+            final = move_beside(d, out, final, sources or text_inputs(d["inputs"]))
+        d.update(state="done", pct=100.0, eta=None, msg="Готово", results=final, finished=time.time())
+        if not d.get("beside"):
+            _write_report(t, out)
     except A.Cancelled:
         for st in d["plan"]:
             if st["status"] == "running":
@@ -622,6 +680,14 @@ def remove_outputs(t: Task) -> int:
     d = t.d
     out = Path(d.get("out_dir") or "")
     keep = {str(Path(os.path.expanduser(x)).resolve()) for x in d.get("inputs") or []}
+    if d.get("beside"):                       # next to the sources: only the files it made, one by one
+        drop_stage(d)
+        n = 0
+        for p in map(Path, d.get("results") or []):
+            if str(p.resolve()) not in keep and p.is_file():
+                p.unlink(missing_ok=True)
+                n += 1
+        return n
     if not str(out) or str(out) in ("/", str(HOME)) or len(out.parts) < 3:
         return 0
     if any(k == str(out.resolve()) or k.startswith(str(out.resolve()) + os.sep) for k in keep):
@@ -821,12 +887,13 @@ def register(bp) -> None:
                 if err:
                     return jsonify(ok=False, error=err)
             if b.get("out_dir"):
-                t.d["out_dir"] = os.path.expanduser(b["out_dir"])
+                t.d.update(out_dir=os.path.expanduser(b["out_dir"]), out_custom=True, beside=False)
             if "inputs" in b:
                 t.d["inputs"] = [os.path.expanduser(str(x)) for x in b["inputs"] if str(x).strip()]
                 t.d["inventory"] = inventory(t.d["inputs"])
             if "text" in b:
                 t.d["text"] = str(b["text"])
+            place(t)
             for k in ("allow_ask", "allow_render"):
                 if k in b:
                     t.d[k] = bool(b[k])
@@ -906,7 +973,11 @@ def register(bp) -> None:
                 return jsonify(ok=False, error="Задача уже выполняется")
             for s in t.d["plan"]:
                 s.update(status="todo", pct=0.0, outputs=[], media=[], reports=[], error=None, msg="", preview="", items=[])
-            t.d.update(state="ready", results=[], pct=0.0, out_dir=default_out(t.d["inputs"], t.d["text"]))
+            drop_stage(t.d)
+            t.d.update(state="ready", results=[], pct=0.0)
+            if not t.d.get("out_custom"):
+                t.d.update(beside=False, out_dir=default_out(t.d["inputs"], t.d["text"]))
+                place(t)
             t.save()
         elif action == "allow_render":
             t.d["allow_render"] = True
@@ -916,6 +987,9 @@ def register(bp) -> None:
         elif action == "dismiss":
             if running:
                 cancel(t)
+                if t.thread:
+                    t.thread.join(10)
+            drop_stage(t.d)
             t.d["dismissed"] = True
             t.save()
         elif action == "delete":                    # the card's ×: stop, and with files=true also remove what it made
@@ -923,6 +997,7 @@ def register(bp) -> None:
                 cancel(t)
                 if t.thread:
                     t.thread.join(10)
+            drop_stage(t.d)
             t.d["dismissed"] = True
             t.save()
             if b.get("files"):
@@ -930,6 +1005,10 @@ def register(bp) -> None:
                 log("[ve-task] deleted with files:", t.id, removed)
         elif action == "open":
             p = Path(t.d.get("out_dir") or "")
+            made = next((x for x in t.d.get("results") or [] if t.d.get("beside") and Path(x).exists()), None)
+            if made:                                # among the sources: show the file itself
+                open_path(made, select=True)
+                return jsonify(ok=True, task=t.pub())
             target = p if p.exists() else next((x for x in [Path(i) for i in t.d["inputs"]] if x.exists()), None)
             if target:
                 open_path(str(target) if target.is_dir() else str(target.parent))

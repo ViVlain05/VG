@@ -1,25 +1,25 @@
 /* VG shell: two hover-group buttons — AI (CC / LAI / …) and tools (VD / VE / GM / VS) with a spring pill, view transitions,
    per-mode history drawer, settings gear, toast, drop routing. */
 (() => {
-/* Top bar (Dima, 2026-12-16): AI │ VE · AD · PH · TR. VE = monitoring + downloads in one line (VD is its result screen),
-   AD = audio tools, PH = photo tools, TR alone. Hovering AD / PH lists their tools by full name. */
-const SECT = { tg: ["tg"], web: ["web"], sp: ["sp"], ve: ["ve", "vd"], ad: ["gm", "vc", "vs"], ph: ["up", "img"], tr: ["tr"] };   // SP = the board, left of AI
-const FULL = { gm: "Transcribe", vc: "Voice Cleaner", vs: "VoiceSwap", up: "Upscale", img: "Generation" };
-const ORDER = ["tg", "web", "sp", "cc", "ve", "vd", "gm", "vc", "vs", "up", "img", "tr"]
+/* Top bar (Dima, 2026-12-25): SP │ DISK │ AI │ VE │ Ещё — the AI in the middle, a line between all sections.
+   VE = monitoring + downloads in one line (VD is its result screen); «Ещё» = a menu of all other tools by full name. */
+const SECT = { tg: ["tg"], web: ["web"], sp: ["sp"], dk: ["dk"], ve: ["ve", "vd"], more: ["gm", "vc", "vs", "up", "img", "tr"] };   // SP = the board
+const FULL = { gm: "Расшифровка", vc: "Чистый голос", vs: "Перевод голоса", up: "Увеличение фото", img: "Картинки", tr: "Переводчик" };
+const ORDER = ["tg", "web", "sp", "dk", "cc", "ve", "vd", "gm", "vc", "vs", "up", "img", "tr"]
   .filter(k => document.getElementById("view-" + k));                        // left → right, used for the slide direction
 const KEYS = { "1": "ve", "2": "ve", "3": "gm", "4": "vs", "5": "cc", "6": "vc", "7": "tr", "9": "img" };
 const KEEP = { vd: "Ссылки и превью хранятся 3 месяца, даже если файл удалён", gm: "Текст и SRT хранятся 3 месяца", vs: "Хранится неделю · сами файлы не копируются",
   ve: "Только пути к папкам проектов · удалишь папку — пропадёт и отсюда", vc: "Очищенные файлы VC · сами файлы остаются на месте" };
-const NAMES = { tg: "TG", web: "WEB", sp: "SP", vs: "VS", vd: "VD", gm: "GM", ve: "VE", vc: "VC", cc: "CC", img: "IMG", tr: "TR" };
+const NAMES = { tg: "TG", web: "WEB", sp: "SP", dk: "DISK", vs: "VS", vd: "VD", gm: "GM", ve: "VE", vc: "VC", cc: "CC", img: "IMG", tr: "TR" };
 const SUB = { vd: "загрузка", gm: "GM · расшифровка", vs: "VS · перевод" };
-const LEFT = ["tg", "web", "sp"];                 // the workspace group, left of AI
 const tabOf = (m) => (m === "cc" ? "ai" : Object.keys(SECT).find(s => SECT[s].includes(m)) || "ve");
 const $ = (id) => document.getElementById(id);
-const DEF_MODES = { tg: true, web: true, sp: true, cc: true, img: true, vd: true, ve: true, vc: false, gm: true, vs: true, tr: true };
+const DEF_MODES = { tg: false, web: false, sp: true, dk: true, cc: true, img: true, vd: true, ve: true, vc: false, gm: true, vs: true, tr: true };
 const MMETA = {
   tg: { name: "TG", title: "Telegram внутри VG — перетаскивай картинки на доску" },
   web: { name: "WEB", title: "Браузер внутри VG — искать и перетаскивать на доску" },
   sp: { name: "SP", title: "Доска — идеи, контент-план, материалы (как Miro)" },
+  dk: { name: "DISK", title: "Диски: сервер, Яндекс, Google" },
   cc: { name: "CC / LAI", title: "Claude Code и локальная модель на Mac" },
   img: { name: "IMG", title: "Картинки FLUX на этом Mac" },
   vd: { name: "VD", title: "Загрузка видео" },
@@ -101,7 +101,12 @@ function movePill(instant) {
 }
 /* the tools of a section that exist here and are on, in the user's order (Settings → Персонализация) */
 VG.sectTools = (s) => SECT[s].filter(k => ORDER.includes(k) && VG.prefs.on(k))
-  .sort((a, b) => VG.prefs.rank(s, a) - VG.prefs.rank(s, b));
+  .sort((a, b) => rankIn(s, a) - rankIn(s, b));
+const PHOTO = ["up", "img"];               // «Ещё»: audio, photo (each in its own order from the settings), the translator last
+function rankIn(s, k) {
+  if (s !== "more") return VG.prefs.rank(s, k);
+  return k === "tr" ? 1000 : PHOTO.includes(k) ? 500 + VG.prefs.rank("ph", k) : VG.prefs.rank("ad", k);
+}
 const secCur = {};                         // the tool each section opens: the last one used (kept across starts)
 try { Object.assign(secCur, JSON.parse(localStorage.getItem("vg.secCur") || "{}")); } catch {}
 function secTarget(s) {
@@ -117,13 +122,16 @@ function syncTabs() {
     try { localStorage.setItem("vg.secCur", JSON.stringify(secCur)); } catch {}
   }
   $("aiTab").classList.toggle("hidden", !VG.prefs.on("cc"));
-  let any = false;
   for (const k of Object.keys(SECT)) {
     const b = $(k + "Tab"), t = secTarget(k);
-    b.classList.toggle("hidden", !t); if (t) { b.dataset.mode = t; if (!LEFT.includes(k)) any = true; }
+    b.classList.toggle("hidden", !t); if (t) b.dataset.mode = t;
   }
-  $("modesSep").classList.toggle("hidden", !any || !VG.prefs.on("cc"));
-  $("modesSep0").classList.toggle("hidden", !LEFT.some(k => VG.prefs.on(k)) || !(any || VG.prefs.on("cc")));   // TG WEB SP │ AI │ tools
+  let before = false;                      // a line stands before every visible section except the first
+  document.querySelectorAll(".modes .m").forEach(b => {
+    const shown = !b.classList.contains("hidden"), sep = b.previousElementSibling;
+    if (sep?.classList.contains("msep")) sep.classList.toggle("hidden", !shown || !before);
+    before = before || shown;
+  });
   document.querySelectorAll(".modes .m").forEach(b => b.classList.toggle("on", b.dataset.tab === s));
   Object.values(GROUPS).forEach(g => g.sub.classList.contains("open") && g.render());
   ORDER.forEach(k => document.body.classList.toggle("mode-" + k, k === m));   // CC: orange accents
@@ -140,11 +148,13 @@ VG.group = function (name, g) {           // g: {tab, sub, items() -> [{k, b, sm
     if (!g.sub.classList.contains("names")) { g.sub.style.left = g.tab.offsetLeft + "px"; g.sub.style.width = g.tab.offsetWidth + "px"; return; }
     // full-name menus: as wide as the words, centred under their button (never past the bar's left edge)
     g.sub.style.minWidth = g.tab.offsetWidth + "px";
-    g.sub.style.left = Math.max(4, g.tab.offsetLeft + g.tab.offsetWidth / 2 - g.sub.offsetWidth / 2) + "px";
+    if (g.sub.classList.contains("tiles")) g.sub.style.setProperty("--cols", Math.max(1, Math.ceil(g.sub.children.length / 2)));      // two rows
+    const bar = g.sub.offsetParent?.getBoundingClientRect().left || 0, w = g.sub.offsetWidth;
+    g.sub.style.left = Math.max(12 - bar, Math.min(innerWidth - 12 - w - bar, g.tab.offsetLeft + g.tab.offsetWidth / 2 - w / 2)) + "px";
   };
   g.render = () => {
     g.sub.innerHTML = g.items().map(i =>
-      `<button class="sm${i.on ? " on" : ""}${i.off ? " off" : ""}${i.busy ? " busy" : ""}" data-k="${i.k}" role="menuitem" title="${VG.esc(i.title || "")}"><b>${VG.esc(i.b)}</b>${i.small ? `<small>${VG.esc(i.small)}</small>` : ""}<i class="dot"></i></button>`).join("");
+      `<button class="sm${i.on ? " on" : ""}${i.off ? " off" : ""}${i.busy ? " busy" : ""}" data-k="${i.k}" role="menuitem" title="${VG.esc(i.title || "")}">${i.icon || ""}<b>${VG.esc(i.b)}</b>${i.small ? `<small>${VG.esc(i.small)}</small>` : ""}<i class="dot"></i></button>`).join("");
   };
   g.open = (open) => {
     clearTimeout(t);
@@ -161,12 +171,21 @@ VG.group = function (name, g) {           // g: {tab, sub, items() -> [{k, b, sm
   });
   window.addEventListener("resize", place);
 };
+const TI = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const TILE = {
+  gm: TI('<path d="M6 3.5h8l4 4v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1z"/><path d="M13.5 3.5V8H18M8.5 12h6M8.5 15.5h4"/>'),
+  vc: TI('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M18.5 11a6.5 6.5 0 0 1-13 0M12 17.5V21"/>'),
+  vs: TI('<path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>'),
+  up: TI('<path d="M14 4h6v6M20 4l-6.5 6.5M10 20H4v-6M4 20l6.5-6.5"/>'),
+  img: TI('<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M4 17l5-4.5 3.5 3L16 12l4.5 4"/>'),
+  tr: TI('<path d="M3.5 6h10M8.5 4v2M11.5 6c-.8 3.6-3.4 6.4-7 8M5.500 9c1 2.200 3 4 5.500 5"/><path d="M12 20l4-9.500 4 9.500M13.400 17h5.200"/>'),
+};
 const TIPS = { gm: "Расшифровка речи — текст и SRT (⌘3)", vc: "Чистый голос для подкаста (⌘6)",
-  vs: "Перевод голоса RU ↔ EN (⌘4)", up: "Увеличение фото", img: "Генерация картинок (⌘9)" };
+  vs: "Перевод голоса RU ↔ EN (⌘4)", up: "Увеличение фото", img: "Генерация картинок (⌘9)", tr: "Переводчик RU ↔ EN — текст и фото (⌘7)" };
 let busyNow = {};
-for (const s of ["ad", "ph"]) VG.group(s, {
-  tab: $(s + "Tab"), sub: $(s + "sub"),
-  items: () => VG.sectTools(s).map(k => ({ k, b: FULL[k], title: TIPS[k], on: k === VG.mode, busy: !!busyNow[k] })),
+VG.group("more", {
+  tab: $("moreTab"), sub: $("moresub"),
+  items: () => VG.sectTools("more").map(k => ({ k, b: FULL[k], icon: TILE[k], title: TIPS[k], on: k === VG.mode, busy: !!busyNow[k] })),
   pick: (k) => VG.switchMode(k),
 });
 
@@ -202,7 +221,9 @@ VG.switchMode = function (m) {
   VG.modes[m]?.onShow?.();
   syncDrawer(true);
 };
+document.addEventListener("pointerdown", (e) => { if (!e.target.closest?.("#moreTab, #moresub")) GROUPS.more.close(); });
 document.querySelectorAll(".modes .m").forEach(b => b.addEventListener("click", () => {
+  if (b.id === "moreTab") return GROUPS.more.open(true);      // only the menu: the person picks the tool there
   Object.values(GROUPS).forEach(g => g.tab === b && g.close());
   if (b.id === "aiTab" && VG.modes.cc?.tabClick) return VG.modes.cc.tabClick();
   if (b.id === "veTab" && VG.mode === "vd" && VG.prefs.on("ve")) return VG.switchMode("ve");   // VE again = its line
@@ -246,7 +267,7 @@ async function activity() {
     for (const s of Object.keys(SECT)) $(s + "Tab").classList.toggle("busy", SECT[s].some(k => !!a[k]));
     $("aiTab").classList.toggle("busy", !!a.cc);
     busyNow = a;
-    document.querySelectorAll("#adsub .sm, #phsub .sm").forEach(b => b.classList.toggle("busy", !!a[b.dataset.k]));
+    document.querySelectorAll("#moresub .sm").forEach(b => b.classList.toggle("busy", !!a[b.dataset.k]));
   } catch {}
 }
 
@@ -255,13 +276,14 @@ window.onNativeDrop = (paths) => {
   VG.nativeDropAt = Date.now();
   const upd = paths.find(p => /\.vgupdate$/i.test(p) || /(^|[\\/])VG[^\\/]*\.exe$/i.test(p));   // update file / new VG exe
   if (upd) { VG.update.fromFile(upd); return; }
-  const mod = VG.modes[VG.mode];
+  const mod = VG.fb?.open ? VG.fb : VG.modes[VG.mode];
   if (mod?.onDrop) mod.onDrop(paths);
   else VG.toast("Файлы кидай в VS (перевод) или GM (расшифровка)");
 };
-document.addEventListener("dragover", e => { e.preventDefault(); VG.modes[VG.mode]?.onDragOver?.(true); });
-document.addEventListener("dragenter", e => { e.preventDefault(); VG.modes[VG.mode]?.onDragOver?.(true); });
-document.addEventListener("dragleave", e => { if (!e.relatedTarget) VG.modes[VG.mode]?.onDragOver?.(false); });
+const dropMode = () => (VG.fb?.open ? VG.fb : VG.modes[VG.mode]);      // the feedback sheet takes files while it is open
+document.addEventListener("dragover", e => { e.preventDefault(); dropMode()?.onDragOver?.(true); });
+document.addEventListener("dragenter", e => { e.preventDefault(); dropMode()?.onDragOver?.(true); });
+document.addEventListener("dragleave", e => { if (!e.relatedTarget) dropMode()?.onDragOver?.(false); });
 /* Images without a file path (HIV-14): an image dragged out of Safari / a web page (URL or <img> in the drag data, or a
    File object) or pasted from the clipboard -> saved by /api/drop/* -> handed to the mode like a Finder drop. */
 const IMG_URL_RE = /^(https?:\/\/|data:image\/)/i;
@@ -322,8 +344,8 @@ VG.bindImagePaste = (t, onFiles) => t.addEventListener("paste", async (e) => {
   if (paths.length) onFiles(paths);
 });
 document.addEventListener("drop", e => {
-  e.preventDefault(); VG.modes[VG.mode]?.onDragOver?.(false);
-  const mod = VG.modes[VG.mode];
+  const mod = dropMode();
+  e.preventDefault(); mod?.onDragOver?.(false);
   if (mod?.acceptsImages && mod.onDrop) {
     const dt = e.dataTransfer, t0 = Date.now();
     const files = [...(dt?.files || [])];
@@ -350,6 +372,7 @@ document.addEventListener("keydown", (e) => {
   // Esc never leaves macOS full screen (Dima, 2026-12-16): an Esc the page doesn't take goes up to the window as
   // cancelOperation: and AppKit exits full screen. Marking it handled keeps it inside VG; our own Esc handlers still run.
   if (e.key === "Escape" && !e.isComposing) e.preventDefault();
+  if (VG.fb?.open) { VG.fb.key(e); return; }
   if (e.metaKey && KEYS[e.key]) { e.preventDefault(); if (VG.prefs.on(KEYS[e.key])) VG.switchMode(KEYS[e.key]); return; }
   if (e.metaKey && e.key === ",") { e.preventDefault(); VG.openSettings(); return; }
   if (e.metaKey && !e.altKey && ["=", "+", "-", "_", "0"].includes(e.key)) {          // interface scale
@@ -357,6 +380,7 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.key === "Escape") {
     if (!$("prefs-ask").classList.contains("hidden")) { $("prefs-ask").classList.add("hidden"); return; }
+    if (!$("givem").classList.contains("hidden")) { $("give-close").click(); return; }
     if (!$("settings").classList.contains("hidden")) { $("settings").classList.add("hidden"); return; }
     if (!$("gm-preview").classList.contains("hidden")) { $("gm-preview").classList.add("hidden"); return; }
     if (VG.drawerOpen()) { VG.openDrawer(false); return; }
@@ -701,7 +725,7 @@ VG.ccvpn = {
 /* ---------- jobs queue (button next to the gear): every heavy job, Mac and the home PC ---------- */
 VG.jobs = {
   items: [], open: false, _t: null,
-  MODE: { img: "PH", vs: "AD", gm: "AD", vc: "AD", vd: "VE", ve: "VE", up: "PH" },
+  MODE: { img: "ФОТО", vs: "АУДИО", gm: "АУДИО", vc: "АУДИО", vd: "VE", ve: "VE", up: "ФОТО" },
   async load() {
     try { const r = await VG.api("/api/jobs"); this.items = r.items || []; this.pc = r.pc || {}; this.free = r.free || {}; this.badge(r); VG.ccvpn.update(this.pc); if (this.open) this.render(); }
     catch {}
@@ -810,6 +834,8 @@ VG.update = {
     this.s = s || {};
     const st = $("set-updState"), go = $("set-updGo"), chk = $("set-updCheck");
     if (!st) return;
+    $("set-updAuto").checked = s.auto !== false;
+    this.soon(s.soon);
     $("set-updVer").textContent = "VG " + (s.version || "—") + (s.checked ? " · проверено " + this.ago(s.checked) : "");
     const work = ["checking", "downloading", "installing", "restarting"].includes(s.state);
     let text = "", cls = "sstate";
@@ -852,6 +878,42 @@ VG.update = {
     VG.openSettings();
     this.install({ path });
   },
+};
+/* the coming restart (Dima, 2026-12-25): whoever works in VG sees it five minutes before; the server learns from the page
+   whether anybody is here */
+{
+  let card = null, at = 0, tick = 0, touched = 0, typed = 0;
+  const left = () => { const s = Math.max(0, Math.round((at - Date.now()) / 1000)); return s > 0 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : ""; };
+  const draw = () => { if (card) card.querySelector("b").textContent = left() ? "VG обновится через " + left() : "VG сейчас обновится"; };
+  VG.update.soon = (p) => {
+    if (!p) { if (card) { card.remove(); card = null; clearInterval(tick); } return; }
+    if (!at || !card || Math.abs(at - Date.now() - p.in * 1000) > 2500) at = Date.now() + p.in * 1000;
+    if (!card) {
+      card = document.createElement("div");
+      card.className = "updsoon"; card.setAttribute("role", "status");
+      card.innerHTML = `<b></b><small>Версия ${VG.esc(p.version || "")}. Он перезапустится сам, чаты и файлы останутся на месте</small>
+        <div><button data-a="later">Позже</button><button class="go" data-a="now">Обновить сейчас</button></div>`;
+      card.querySelector('[data-a="later"]').onclick = async () => { VG.update.soon(null); await VG.api("/api/update/later", {}).catch(() => {}); VG.toast("Хорошо, вернусь к этому через 3 часа"); };
+      card.querySelector('[data-a="now"]').onclick = () => { VG.update.soon(null); VG.toast("Обновляюсь…"); VG.update.install(); };
+      document.body.appendChild(card);
+      clearInterval(tick); tick = setInterval(draw, 1000);
+    }
+    draw();
+  };
+  const alive = async () => {
+    const now = Date.now(), body = { active: now - touched < 25000, typing: now - typed < 12000 };
+    try { const r = await VG.api("/api/update/alive", body); if (r?.ok) VG.update.soon(r.soon); } catch {}
+  };
+  for (const e of ["pointerdown", "pointermove", "wheel", "keydown"]) addEventListener(e, () => { touched = Date.now(); }, { passive: true, capture: true });
+  addEventListener("input", () => { typed = Date.now(); }, true);
+  const loop = () => setTimeout(() => alive().finally(loop), card ? 5000 : 20000);
+  loop();
+}
+$("set-updAuto").onchange = async (e) => {
+  const r = await VG.api("/api/update/auto", { on: e.target.checked }).catch(() => ({ ok: false }));
+  if (!r.ok) { e.target.checked = !e.target.checked; VG.toast("Не получилось сохранить"); return; }
+  VG.update.show(r);
+  VG.toast(e.target.checked ? "VG будет обновляться сам" : "Обновляться будет только по кнопке");
 };
 $("set-updCheck").onclick = () => VG.update.check();
 $("set-updFile").onclick = () => VG.update.pick();
@@ -898,6 +960,7 @@ VG.hub = {
   async load() {
     const [g, o, br, sy] = await Promise.all([VG.api("/api/hub").catch(() => ({})), VG.api("/api/hub/devices").catch(() => null),
       VG.api("/api/bridge").catch(() => null), VG.api("/api/sync").catch(() => null)]);
+    VG.fb?.check();
     this.d = g || {}; this.devs = o && o.ok ? o : null; this.br = br && br.ok ? br : null; this.sy = sy && sy.ok ? sy : null;
     this.render();
   },
@@ -927,7 +990,7 @@ VG.hub = {
   },
   /* the bridge (app/bridge.py): Claude thinks on the server, works with files and programs of THIS computer */
   bridgeRow() {
-    if (!this.br || !(this.devs || this.d.connected)) return "";
+    if (!this.br || !(this.devs || (this.d.connected && this.d.claude !== false))) return "";
     const on = !!this.br.on;
     return `<div class="srow" data-bridge><div class="stx"><b>Claude работает на этом компьютере</b>
       <small>${on ? `Claude на сервере видит файлы и запускает команды здесь (${VG.esc(this.br.name || "")}). Каждое действие видно в чате` : "Выключено: Claude видит только сервер. Включи, чтобы он работал с твоими файлами и программами"}</small></div>
@@ -944,23 +1007,22 @@ VG.hub = {
     const box = $("set-hub"), gb = (b) => (b / 2 ** 30).toFixed(1).replace(".", ",") + " ГБ";
     let h = "";
     if (this.devs) {                       // the owner: this Mac reaches the server
-      h += `<div class="srow"><div class="stx"><b>Подключить устройство</b><small>Дай код человеку — он введёт его в VG у себя. Код одноразовый, живёт 15 минут</small>
-        ${this.code ? `<div class="hubcode"><code>${VG.esc(this.code)}</code><button class="btn ghost" data-copy>Копировать</button></div>` : ""}</div>
-        <div class="sbtns"><button class="btn primary" data-code>Код</button></div></div>`;
+      h += `<div class="srow"><div class="stx"><b>Подключить человека</b><small>Выбери, что ему можно, и отправь код</small></div>
+        <div class="sbtns"><button class="btn primary" data-give>Новый код</button></div></div>`;
       for (const x of this.devs.devices || []) {
         const st = x.storage || {}, b = x.budget || {}, f = x.five || {};
-        const pc = (v) => String(v ?? 0).replace(".", ",");
+        const dv = x.drive || {}, pc = (v) => String(v ?? 0).replace(".", ",");
         h += `<div class="srow" data-id="${x.id}"><div class="stx"><b>${VG.esc(x.name)}</b>
-          <small>место ${gb(st.used || 0)} из ${gb(st.quota || 0)}${f.limit ? ` · 5 ч ${pc(f.spent)}% из ${f.limit}%` : ""} · неделя ${pc(b.spent)}% из ${b.limit}%</small></div>
-          <div class="sbtns"><button class="btn ghost" data-revoke>Отключить</button></div></div>`;
+          <small>${dv.quota ? `диск ${gb(dv.used || 0)} из ${gb(dv.quota)}` : "без диска"}${x.claude === false ? " · без Claude Code" : `${f.limit ? ` · 5 ч ${pc(f.spent)}% из ${f.limit}%` : ""} · неделя ${pc(b.spent)}% из ${b.limit}%`}</small></div>
+          <div class="sbtns"><button class="btn ghost" data-tune>Настроить</button><button class="btn ghost" data-revoke>Отключить</button></div></div>`;
       }
     } else if (this.d.connected) {          // a paired device
       const st = this.d.storage || {};
       h += `<div class="srow"><div class="stx"><b>${VG.esc(this.d.name)} · подключено</b>
-        <small>Claude Code работает на сервере ${VG.esc(this.d.host || "")}${st.quota ? ` · место ${gb(st.used)} из ${gb(st.quota)}` : ""}${this.d.online === false ? " · сервер сейчас не отвечает" : ""}</small></div>
-        <div class="sbtns"><button class="btn ghost" data-leave>Отключиться</button></div></div>`;
+        <small>${this.d.claude === false ? "Сервер" : "Claude Code работает на сервере"} ${VG.esc(this.d.host || "")}${st.quota ? ` · место ${gb(st.used)} из ${gb(st.quota)}` : ""}${this.d.online === false ? " · сервер сейчас не отвечает" : ""}</small></div>
+        <div class="sbtns">${this.d.claude === false ? `<button class="btn ghost" data-pair title="Нужен отдельный код от владельца сервера">Код для Claude</button>` : ""}<button class="btn ghost" data-leave>Отключиться</button></div></div>`;
     } else {
-      h += `<div class="srow"><div class="stx"><b>Claude Code на сервере</b><small>Есть код от владельца сервера? Подключись — Claude Code заработает здесь</small></div>
+      h += `<div class="srow"><div class="stx"><b>Сервер</b><small>Есть код от владельца сервера? Введи его здесь</small></div>
         <div class="sbtns"><button class="btn primary" data-pair>Подключиться по коду</button></div></div>`;
     }
     box.innerHTML = h + this.bridgeRow() + this.syncRow();
@@ -979,6 +1041,7 @@ VG.hub = {
     const r = await VG.api("/api/hub/check", { code: $("pair-code").value }).catch(e => ({ ok: false, error: e.message }));
     b.disabled = false; b.textContent = "Дальше";
     if (!r.ok) { $("pair-err").textContent = r.error || "Не получилось"; return; }
+    if (this.d.connected && $("pair-code").value.includes(this.d.host)) return this.go();      // this device already has a name there
     $("pair-steps").classList.add("two");
     setTimeout(() => $("pair-name").focus(), 380);
   },
@@ -987,9 +1050,9 @@ VG.hub = {
     const r = await VG.api("/api/hub/pair", { code: $("pair-code").value, name: $("pair-name").value }).catch(e => ({ ok: false, error: e.message }));
     if (!r.ok) { $("pair-err").textContent = r.error || "Не получилось"; return; }
     $("pairm").classList.add("hidden");
-    VG.toast(`Готово: «${r.name}» подключено. Claude Code — во вкладке CC`);
+    VG.toast(`Готово: «${r.name}» подключено.` + (r.claude ? " Claude Code — во вкладке CC" : ""));
     this.load();
-    VG.modes.cc?.reload?.();
+    VG.modes.cc?.reload?.(); VG.modes.dk?.reload?.();
     VG.setup?.refresh?.();
   },
 };
@@ -1008,12 +1071,8 @@ $("set-hub").addEventListener("click", async e => {
   if (t.closest("[data-sync-open]")) return VG.api("/api/sync/open", {});
   if (t.closest("[data-sync-now]")) { VG.hub.sy.busy = true; VG.hub.render(); const r = await VG.api("/api/sync/now", {}).catch(() => null); if (r) VG.hub.sy = r; return VG.hub.render(); }
   if (t.closest("[data-pair]")) return VG.hub.openPair();
-  if (t.closest("[data-code]")) {
-    const r = await VG.api("/api/hub/code", {}).catch(err => ({ ok: false, error: err.message }));
-    if (!r.ok) return VG.toast(r.error || "Сервер не отвечает");
-    VG.hub.code = r.pair; VG.hub.render(); return;
-  }
-  if (t.closest("[data-copy]")) { navigator.clipboard?.writeText(VG.hub.code || ""); return VG.toast("Код скопирован"); }
+  if (t.closest("[data-give]")) return VG.give.open(null);
+  if (t.closest("[data-tune]")) return VG.give.open((VG.hub.devs?.devices || []).find(x => x.id === t.closest(".srow").dataset.id));
   if (t.closest("[data-revoke]")) {
     const row = t.closest(".srow"), name = row.querySelector("b").textContent;
     if (!confirm(`Отключить «${name}»? Устройство больше не сможет работать на сервере. Его файлы на сервере останутся.`)) return;
@@ -1022,9 +1081,43 @@ $("set-hub").addEventListener("click", async e => {
   }
   if (t.closest("[data-leave]")) {
     if (!confirm("Отключить это устройство от сервера? Чаты здесь останутся, но продолжить их можно будет только после нового кода.")) return;
-    await VG.api("/api/hub/leave", {}); VG.hub.load(); VG.modes.cc?.reload?.();
+    await VG.api("/api/hub/leave", {}); VG.hub.load(); VG.modes.cc?.reload?.(); VG.modes.dk?.reload?.();
   }
 });
+/* what a person may use: chosen before the code is made, changed later in the same sheet */
+VG.give = {
+  x: null,
+  open(x) {
+    this.x = x || null;
+    const free = VG.hub.devs?.drive_free, d = x || { claude: false, budget: { limit: 10 }, drive: { quota: 50 * 2 ** 30 } };
+    $("give-title").textContent = x ? x.name : "Новый код";
+    $("give-claude").checked = d.claude !== false && !!x;
+    $("give-pct").value = String(d.budget?.limit ?? 10).replace(".", ",");
+    $("give-gb").value = String(Math.round((d.drive?.quota || 0) / 2 ** 30 * 10) / 10).replace(".", ",");
+    $("give-free").textContent = (free != null ? `Свободно ${Math.floor(free / 2 ** 30)} ГБ. ` : "") + "0 — без диска";
+    $("give-go").textContent = x ? "Сохранить" : "Создать код";
+    $("give-out").classList.add("hidden"); $("give-note").textContent = "";
+    this.sync(); $("givem").classList.remove("hidden");
+  },
+  sync() { $("give-pctRow").classList.toggle("hidden", !$("give-claude").checked); },
+  num(id) { const v = parseFloat($(id).value.replace(",", ".")); return isFinite(v) && v >= 0 ? v : null; },
+  async go() {
+    const gb = this.num("give-gb"), pct = this.num("give-pct"), claude = $("give-claude").checked;
+    if (gb === null || (claude && (pct === null || pct > 100))) { $("give-note").textContent = "Проверь числа"; return; }
+    const b = { claude, drive_gb: gb, ...(claude ? { budget_pct: pct } : {}) }, btn = $("give-go");
+    btn.disabled = true;
+    const r = await VG.api(this.x ? "/api/hub/device/" + this.x.id : "/api/hub/code", b).catch(e => ({ ok: false, error: e.message }));
+    btn.disabled = false;
+    if (!r.ok) { $("give-note").textContent = r.error || "Сервер не отвечает"; return; }
+    if (this.x) { $("givem").classList.add("hidden"); VG.toast("Сохранено"); return VG.hub.load(); }
+    $("give-code").textContent = r.pair; $("give-out").classList.remove("hidden");
+    $("give-note").textContent = "Одноразовый, живёт 15 минут. Вводить в VG: Настройки → Сервер"; btn.textContent = "Ещё один код";
+  },
+};
+$("give-close").onclick = () => { $("givem").classList.add("hidden"); VG.hub.load(); };
+$("give-claude").onchange = () => VG.give.sync();
+$("give-go").onclick = () => VG.give.go();
+$("give-copy").onclick = async () => { const c = $("give-code").textContent; if (window.pywebview?.api?.copy) await window.pywebview.api.copy(c); else navigator.clipboard?.writeText(c); VG.toast("Код скопирован"); };
 $("pair-close").onclick = () => $("pairm").classList.add("hidden");
 $("pair-next").onclick = () => VG.hub.next();
 $("pair-back").onclick = () => $("pair-steps").classList.remove("two");
@@ -1220,7 +1313,7 @@ VG.order = {
       const box = $(id); if (!box) continue;
       const list = (VG.prefs.order[g] || []).filter(k => this.on(g, k));
       box.innerHTML = list.map((k, i) => `<button class="sop${i === 0 ? " first" : ""}" data-k="${k}" title="${VG.esc(this.TIP[k] || k)}">
-        <b>${this.NAME[k] || k}</b>${i === 0 ? "<small>по умолчанию</small>" : `<small>${i + 1}</small>`}</button>`).join("")
+        <b>${this.NAME[k] || k}</b>${i === 0 && g === "ai" ? "<small>по умолчанию</small>" : `<small>${i + 1}</small>`}</button>`).join("")
         || `<span class="sonone">все выключены в «Режимах»</span>`;
       this.bind(box, g);
     }

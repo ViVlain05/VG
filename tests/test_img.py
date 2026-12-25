@@ -244,7 +244,7 @@ def test_frontend():
     for s in ("В Finder", "copy_image", "Скачать", "Ещё вариант", "Редактировать", "Стоп", "/api/stop", "/api/generate", "шаг ", "осталось"):
         assert s in js, s
     assert 'id="view-img"' in html and "/static/img.js" in html
-    assert 'const ORDER = ["cc", "img",' in app_js and 'm === "img"' in app_js
+    assert '"cc"' in app_js and '"img"' in app_js and 'm === "img"' in app_js
     print("frontend ok")
 
 

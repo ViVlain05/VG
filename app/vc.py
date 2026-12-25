@@ -11,7 +11,7 @@
   is generating or Cline's Qwen is loaded, VC refuses with a message instead.
 * Renders: a run waits while Premiere / After Effects / Media Encoder / the VM render (img.render_busy) unless
   «Всё равно запустить».
-* Output: next to the sources in «VG VC <date>» (or a chosen folder): <name>_clean.wav (same rate and exact length as the
+* Output: right next to the source (or a chosen folder): <name>_clean.wav (same rate and exact length as the
   source track) and, for videos, optionally <name>_clean.<ext> with the new sound (video copied). Sources are never touched."""
 from __future__ import annotations
 
@@ -445,7 +445,7 @@ def analyze_async(it: dict) -> None:
 def _out_dir(it: dict, s: dict) -> Path:
     if s.get("out_mode") == "folder" and s.get("out_dir"):
         return Path(os.path.expanduser(s["out_dir"]))
-    return Path(it["path"]).parent / ("VG VC " + time.strftime("%Y-%m-%d"))
+    return Path(it["path"]).parent
 
 
 def _unique(p: Path) -> Path:

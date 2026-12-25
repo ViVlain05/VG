@@ -36,10 +36,18 @@ def create_app() -> Flask:
     app.register_blueprint(devices.bp)
     app.register_blueprint(perms.bp)
     app.register_blueprint(hub.bp)
+    from . import feedback            # «Сообщить об ошибке»
+    app.register_blueprint(feedback.bp)
+    feedback.start()
+    from . import disk_view, disks    # «Диски»: Yandex, the server's drive, this computer; looking at files
+    app.register_blueprint(disks.bp)
+    disks.start()
     from . import board               # SP — the board (tldraw)
     app.register_blueprint(board.bp)
     from . import figma               # the bar inside Figma (its own listener starts in main.py)
     app.register_blueprint(figma.bp)
+    from . import web_hands
+    app.register_blueprint(web_hands.bp, url_prefix="/cc")
     from . import tray                # «VG is already open»: a second start shows this window
     app.register_blueprint(tray.bp)
     from . import bridge             # Claude on the server, hands on this computer
@@ -75,7 +83,7 @@ def create_app() -> Flask:
 
     @app.get("/api/activity")
     def activity():
-        return jsonify(vd=vd.busy(), vs=vs.busy(), gm=gm.busy(), ve=ve.busy(), cc=cc.busy(), img=img.busy(), vc=vc.busy(), tr=tr.busy())
+        return jsonify(vd=vd.busy(), vs=vs.busy(), gm=gm.busy(), ve=ve.busy(), cc=cc.busy(), img=img.busy(), vc=vc.busy(), tr=tr.busy(), dk=disks.busy() or disk_view.busy())
 
     @app.post("/api/local/unload")
     def local_unload():
@@ -192,6 +200,16 @@ def shutdown_all() -> None:
     try:
         from . import img_api
         img_api.stop()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from . import disk_view
+        disk_view.stop()                  # ffmpeg of a video being watched
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from . import cc_mirror
+        cc_mirror.stop()                  # the helper in Windows that follows the Claude app's chats
     except Exception:  # noqa: BLE001
         pass
     try:

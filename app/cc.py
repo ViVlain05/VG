@@ -106,7 +106,7 @@ def guest() -> bool:
     """This VG is another device paired to the owner's server by a code: Claude Code runs there (app/hub.py)."""
     try:
         from . import hub, setup
-        return not setup.owner() and hub.connected()
+        return not setup.owner() and hub.claude_on()
     except Exception:  # noqa: BLE001
         return False
 
@@ -531,7 +531,11 @@ TOOL_WORDS = {"Read": "Читаю", "Write": "Пишу", "Edit": "Правлю",
               # the bridge (app/bridge.py): Claude on the server, hands on the user's own computer
               "mcp__vg__run": "У тебя на компьютере", "mcp__vg__read_file": "Читаю у тебя",
               "mcp__vg__write_file": "Пишу у тебя", "mcp__vg__list_dir": "Смотрю папку у тебя",
-              "mcp__vg__upload_to_server": "Забираю файл на сервер", "mcp__vg__send_to_computer": "Отдаю файл тебе"}
+              "mcp__vg__upload_to_server": "Забираю файл на сервер", "mcp__vg__send_to_computer": "Отдаю файл тебе",
+              "mcp__browser__open": "Открываю в браузере", "mcp__browser__read": "Читаю страницу", "mcp__browser__click": "Нажимаю в браузере",
+              "mcp__browser__type": "Печатаю в браузере", "mcp__browser__key": "Нажимаю в браузере", "mcp__browser__scroll": "Листаю страницу",
+              "mcp__browser__look": "Смотрю на страницу", "mcp__browser__go": "Листаю в браузере", "mcp__browser__tabs": "Смотрю вкладки",
+              "mcp__browser__ask_user": "Ждёт тебя в браузере"}
 
 
 CTX_WINDOW = {m: 1_000_000 for m in MODELS}     # fallback; the result event's modelUsage.contextWindow wins
@@ -839,9 +843,11 @@ def build_command(chat: dict) -> tuple[list[str], dict[str, str]]:
     return cmd, env
 
 
-def run_cmd_script(chat: dict, exe: str, cwd_guest: str, prompt_file: str, out_file: str) -> str:
+def run_cmd_script(chat: dict, exe: str, cwd_guest: str, prompt_file: str, out_file: str, mcp: str = "") -> str:
     """The Windows batch file ve_llm drops into \\\\Mac\\Home\\.vg_llm\\<id>\\run.cmd for one turn (stdin = prompt)."""
     cmd, env = build_command(chat)
+    if mcp:                                  # VG's browser as tools (app/web_mcp.js); «ask_user» may wait ten minutes
+        cmd, env = cmd + ["--mcp-config", mcp], {**env, "MCP_TOOL_TIMEOUT": "900000"}
     lines = ["@echo off", "chcp 65001 >nul"]
     lines += [f"set {k}={v}" for k, v in env.items()]
     if cwd_guest:
@@ -1036,12 +1042,20 @@ WAIT_EVERY = 10.0         # how often a message parked on «Жду VPN …» che
 _wait_th: dict = {"t": None}
 
 
-def _wait_ready(kind: str) -> bool:
+def _wait_ready(kind: str, chat: dict | None = None) -> bool:
     """vm_vpn: Windows runs and exits through CA/US (checked inside Windows); pc_vpn: the PC's sandbox VPN is up."""
-    if kind == "vm_vpn":
+    if kind == "turn":                 # _wait_loop itself looks whether the answer before is over
+        return True
+    if kind == "login":
+        from . import cc_mirror
+        return cc_mirror.signed_in()
+    if kind in ("vm_vpn", "vm_off"):
         from . import ve_llm
         vm = ve_llm.vm_pick() or {}
         return vm.get("state") == "running" and ve_llm.gate(force=False, vm=vm["name"])[0]
+    if kind == "app":                  # the Claude app was working in this chat (app/cc_mirror.py); run_turn looks again
+        from . import cc_mirror
+        return not cc_mirror.busy(chat or {})
     if kind == "pc_vpn":
         from . import pc_remote
         h = pc_remote.health(max_age=8)
@@ -1054,14 +1068,15 @@ def _wait_loop() -> None:
     while True:
         time.sleep(WAIT_EVERY)
         try:
-            parked = [c for c in load()["chats"] if c.get("wait") and c.get("status") == "waiting_backend"
+            parked = [c for c in load()["chats"] if c.get("wait") and (c.get("status") == "waiting_backend" or c["wait"] == "turn")
                       and c.get("pending") and not c.get("archived")]
             ready: dict[str, bool] = {}
             for c in parked:
-                k = c["wait"]
+                kind = c["wait"]
+                k = f"app:{c['id']}" if kind == "app" else kind         # the app: each chat on its own
                 if k not in ready:
                     try:
-                        ready[k] = _wait_ready(k)
+                        ready[k] = _wait_ready(kind, c)
                     except Exception as e:  # noqa: BLE001
                         log("[cc] wait check:", k, e)
                         ready[k] = False
@@ -1124,6 +1139,11 @@ def start() -> None:
     if read_json(OPS, []):
         _ops_kick.set()
     try:
+        from . import cc_mirror
+        cc_mirror.start()          # the chats of the Claude app in the VM and VG's are one list
+    except Exception as e:  # noqa: BLE001
+        log("[cc] mirror:", e)
+    try:
         from . import local_llm
         local_llm.kill_stale()     # a model server left behind by a crashed VG
         first = default_engine()
@@ -1173,6 +1193,16 @@ def prune_plain_chats(now: float | None = None) -> int:
 @bp.get("/api/models")
 def api_models():
     return jsonify(ok=True, model_list=[{"key": k, "label": l, "note": n} for k, l, n in MODEL_LIST])
+
+
+@bp.post("/api/claude-login")
+def api_claude_login():
+    from . import cc_mirror
+    try:
+        cc_mirror.login_window()
+    except Exception as e:  # noqa: BLE001
+        return jsonify(ok=False, error=str(e)[:200])
+    return jsonify(ok=True)
 
 
 @bp.get("/api/state")
@@ -1526,7 +1556,14 @@ def api_send():
         msg["reply"] = rp
     if c.get("limit_hit") and not files and CONTINUE_WORD.match(text or ""):
         msg["kind"] = "continue"       # typed «продолжай» after the LAI step limit = the «Продолжить» button
+    prev = next((m for m in msgs if m["id"] == c.get("pending")), None) if c.get("pending") else None
+    if prev and engine_of(c) != "local":       # still in the queue (Windows off, no VPN): the next turn takes them all
+        msg["with"] = [*(prev.get("with") or []), prev["id"]]
     msgs.append(msg)
+    t = _running.get(c["id"])
+    if t and t.is_alive() and engine_of(c) != "local":
+        c["wait"] = "turn"             # typed while Claude answers: goes right after this answer (_wait_loop)
+        _ensure_waiter()
     c["updated"] = now
     c["status"], c["status_text"] = "waiting_backend", _waiting(c)
     c["pending"] = msg["id"]           # the message the backend will pick up once claude is wired
@@ -1694,6 +1731,8 @@ def api_chat_action(cid, action):
                     x["archived"] = False
         queue_ops([c], action)
     elif action == "delete":
+        from . import cc_mirror
+        cc_mirror.drop([c])
         queue_ops(_drop_chats(s, {cid}), "delete")
     elif action == "edit":         # one of the user's messages, edited: the rest goes, it is sent again
         try:
@@ -2343,7 +2382,7 @@ def compose(c: dict | None, msg: dict | None) -> dict | None:
     if c.get("rehist") and not c.get("session_id"):
         prev = []
         for m in messages(c["id"]):
-            if m.get("id") == msg.get("id"):
+            if m.get("id") == msg.get("id") or m.get("id") in (msg.get("with") or []):
                 break
             if m.get("role") in ("user", "assistant") and (m.get("text") or "").strip():
                 prev.append(("Пользователь: " if m["role"] == "user" else "Ты: ") + m["text"])
@@ -2378,12 +2417,16 @@ def edit_message(cid: str, mid: str, text: str) -> dict:
             raise ValueError("Пустое сообщение")
         now = time.time()
         new = {"id": _id("m"), "role": "user", "text": text, "files": old.get("files") or [], "ts": now, "edited": True}
+        if old.get("with") and c.get("pending") == old["id"]:
+            new["with"] = old["with"]          # the ones before it are still waiting too
         if old.get("reply") and any(m.get("id") == old["reply"].get("id") for m in msgs[:i]) or \
                 (old.get("reply") or {}).get("quote"):
             new["reply"] = old["reply"]
         msgs = msgs[:i] + [new]
         save_messages(cid, msgs)
         had = bool(c.get("session_id")) or engine_of(c) == "local"
+        for k in ("app_id", "app_rev", "app_title", "app_arch", "app_open", "imported"):    # a new session: the talk before
+            c.pop(k, None)                                          # the edit stays in the Claude app and comes back as its chat
         c.update(session_id=None, pending=new["id"], updated=now, status="waiting_backend", status_text=_waiting(c),
                  error=None)
         for k in ("question", "plan", "limit_hit", "interrupted"):
@@ -2407,7 +2450,33 @@ def _with_history(c: dict | None, msg: dict | None) -> dict | None:
     """A chat imported from ChatGPT / Grok / Claude (app/chats_io.py): its first turn here carries the old conversation.
     Then replies / quotes / an edit (compose)."""
     from . import chats_io
+    msg = _with_queued(c, msg)
     return compose(c, msg if (c or {}).get("rehist") else chats_io.with_history(c, msg))
+
+
+def _with_queued(c: dict | None, msg: dict | None) -> dict | None:
+    """Messages typed one after another while nothing could be sent (msg["with"]) go as one turn, in their order."""
+    if not c or not msg or not msg.get("with"):
+        return msg
+    by = {m["id"]: m for m in messages(c["id"])}
+    all_ = [by[i] for i in msg["with"] if i in by] + [msg]
+    return {**msg, "text": "\n\n".join(m["text"] for m in all_ if m.get("text")), "files": [f for m in all_ for f in m.get("files") or []]}
+
+
+def _begin(x: dict, run: dict) -> None:
+    """The turn of message run["msg"] starts. One typed in this very moment stays pending, without what is already going."""
+    p = x.get("pending")
+    x.update(status="running", status_text="", run=run, error=None)
+    if not p or not run.get("msg") or p == run["msg"]:
+        x["pending"] = None
+        return
+    x["wait"] = "turn"
+    msgs = messages(x["id"])
+    sent = {run["msg"], *next((m.get("with") or [] for m in msgs if m["id"] == run["msg"]), [])}
+    for m in msgs:
+        if m["id"] == p and m.get("with"):
+            m["with"] = [i for i in m["with"] if i not in sent]
+    save_messages(x["id"], msgs)
 
 
 def _prompt_for(msg: dict) -> str:
@@ -2416,6 +2485,12 @@ def _prompt_for(msg: dict) -> str:
     if fl:
         text += ("\n\n" if text else "") + "Файлы:\n" + "\n".join(fl)
     return text
+
+
+# node can't start a script that lies on the Mac's shared folder (\\\\Mac\\Home has no package.json to look for): read, then run
+WEB_MCP_RUN = "eval(require('fs').readFileSync(process.env.VG_WEB_JS, 'utf8').replace(/^#!.*/, ''))"
+SIGNED_OUT = re.compile(r"Failed to authenticate|claude auth login|Please run /login|Invalid API key|OAuth token has expired", re.I)
+SIGN_IN_AGAIN = "В очереди: в виртуалке закончился вход в Claude Code"
 
 
 def run_turn(cid: str, timeout: float = 3600) -> str:
@@ -2437,19 +2512,35 @@ def run_turn(cid: str, timeout: float = 3600) -> str:
     info = ve_llm.probe_claude(vm["name"])
     if not info.get("ok") or not info.get("home"):
         raise ve_llm.LlmError("Claude Code в Windows не найден")
+    from . import cc_mirror
+    why = cc_mirror.before(c, vm["name"])          # the Claude app holds this chat: it lets go, or the message waits
+    if why:
+        _update_chat(cid, lambda x: (x.update(status="waiting_backend", status_text=why, wait="app"), x.pop("app_busy", None)))
+        _ensure_waiter()
+        log("[cc] turn waits for the Claude app:", cid)
+        return ""
     tag = f"cc-{cid}-{uuid.uuid4().hex[:5]}"
     d = ve_llm.STAGE / tag
     d.mkdir(parents=True, exist_ok=True)
     (d / "prompt.md").write_text(_prompt_for(msg), encoding="utf-8")
     g = info["home"] + "\\.vg_llm\\" + tag
-    bat = run_cmd_script(c, info["path"], guest_path(c.get("cwd") or ""), g + "\\prompt.md", g + "\\out.jsonl")
+    from . import web_hands
+    mcp = ""
+    if web_hands.available() and not c.get("hidden"):
+        (d / "web").mkdir(exist_ok=True)
+        shutil.copyfile(Path(__file__).with_name("web_mcp.js"), d / "web_mcp.js")
+        write_json(d / "mcp.json", {"mcpServers": {"browser": {"command": "node", "args": ["-e", WEB_MCP_RUN],
+                                                           "env": {"VG_WEB_DIR": g + "\\web", "VG_WEB_JS": g + "\\web_mcp.js"}}}})
+        mcp = g + "\\mcp.json"
+    bat = run_cmd_script(c, info["path"], guest_path(c.get("cwd") or ""), g + "\\prompt.md", g + "\\out.jsonl", mcp)
     (d / "run.cmd").write_bytes(bat.encode("utf-8"))
     run = new_run()
+    run["msg"] = msg["id"]
     run["action"] = "Начинает"
-    _update_chat(cid, lambda x: x.update(status="running", status_text="", run=run, pending=None, error=None))
+    _update_chat(cid, lambda x: _begin(x, run))
     ok, cc_ = ve_llm.gate(force=True, vm=vm["name"])   # last look right before launching
     if not ok:
-        _update_chat(cid, lambda x: x.update(status="waiting_backend", status_text=WAITING, pending=msg["id"]))
+        _update_chat(cid, lambda x: x.update(status="waiting_backend", status_text=WAITING, pending=x.get("pending") or msg["id"]))
         raise ve_llm.VpnBlocked("Windows" if ve_llm.where() == "vm" else "Mac", cc_)
     from . import ve_guard
     box = {}
@@ -2460,6 +2551,8 @@ def run_turn(cid: str, timeout: float = 3600) -> str:
             box.update(r=ve_llm.guest(vm["name"], ["cmd", "/c", g + "\\run.cmd"], timeout))
     th = threading.Thread(target=call, daemon=True)
     th.start()
+    if mcp:
+        web_hands.serve(cid, d / "web", th.is_alive)
     seen, final, out = 0, None, d / "out.jsonl"
     io: list[str] = []                                  # tool inputs/results of this turn -> media cards
 
@@ -2515,6 +2608,18 @@ def run_turn(cid: str, timeout: float = 3600) -> str:
             x["status"], x["status_text"] = "question", "Ждёт ответа"
         else:
             x["status"], x["status_text"] = "error", (run.get("error") or ("Claude не ответил" + (f" (код {rc})" if rc else "")))
+    signed_out = bool(run.get("error") and SIGNED_OUT.search(str(run["error"])))
+    if signed_out:                                          # nothing was answered: no English error among the messages
+        run["error"], final = SIGN_IN_AGAIN, None
+
+        def park(x: dict) -> None:
+            x.update(status="waiting_backend", status_text=SIGN_IN_AGAIN, wait="login", run=None, updated=now,
+                     pending=x.get("pending") or msg["id"])
+        _update_chat(cid, park)
+        cc_mirror.signed_out()
+        _ensure_waiter()
+        log("[cc] signed out in Windows, the message waits:", cid)
+        return ""
     c = _update_chat(cid, finish)
     if final:
         msgs = messages(cid)
@@ -2528,6 +2633,7 @@ def run_turn(cid: str, timeout: float = 3600) -> str:
             log("[cc] media:", e)
         msgs.append(m)
         save_messages(cid, msgs)
+    cc_mirror.after(cid, vm["name"])
     if final is None and not (c or {}).get("question"):
         raise ve_llm.LlmError((c or {}).get("status_text") or "Claude не ответил")
     return final or ""
@@ -2571,10 +2677,11 @@ def run_turn_cli(cid: str, timeout: float = 3600) -> str:
     if msg.get("files"):
         text += ("\n\n" if text else "") + "Файлы:\n" + "\n".join(msg["files"])
     run = new_run()
+    run["msg"] = msg["id"]
     run["action"] = "Начинает"
     chat = dict(c)
     sid_before = chat.get("session_id")
-    _update_chat(cid, lambda x: x.update(status="running", status_text="", run=run, pending=None, error=None))
+    _update_chat(cid, lambda x: _begin(x, run))
     t0 = time.time()
     last = {"t": 0.0}
 
@@ -2640,7 +2747,7 @@ def _sync_before(cid: str, run: dict, prompt: str) -> str:
     if not sync.enabled():
         return prompt
     run["action"] = "Синхронизирую рабочую папку"
-    _update_chat(cid, lambda x: x.update(status="running", status_text="", run=dict(run), pending=None, error=None))
+    _update_chat(cid, lambda x: _begin(x, dict(run)))
     sync.run_once("before turn")
     note = sync.prompt_note()
     return f"{note}\n\n{prompt}" if note else prompt
@@ -2687,10 +2794,11 @@ def run_turn_pc(cid: str, timeout: float = 3600) -> str:
     paths = [Path(f) for f in msg.get("files") or [] if Path(f).is_file()]
     check_pc_files(paths)
     run = new_run()
+    run["msg"] = msg["id"]
     files = []
     for i, p in enumerate(paths):                  # streamed one by one before the turn (no base64 in the request)
         run["action"] = f"Отправляю на комп: {p.name} ({i + 1}/{len(paths)})"
-        _update_chat(cid, lambda x: x.update(status="running", status_text="", run=dict(run), pending=None, error=None))
+        _update_chat(cid, lambda x: _begin(x, dict(run)))
         pc_put(cid, p)
         files.append({"name": p.name, "uploaded": True})
     cmd, _env = build_command(c)
@@ -2700,7 +2808,7 @@ def run_turn_pc(cid: str, timeout: float = 3600) -> str:
     if bri:
         req["bridge"] = bri
     run["action"] = "Начинает"
-    _update_chat(cid, lambda x: x.update(status="running", status_text="", run=run, pending=None, error=None))
+    _update_chat(cid, lambda x: _begin(x, run))
     t0 = time.time()
     p = subprocess.Popen(PC_SSH, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     _pc_procs[cid] = p
@@ -2714,7 +2822,7 @@ def run_turn_pc(cid: str, timeout: float = 3600) -> str:
     def upload(fp: Path) -> str:
         pc_put(cid, fp)
         return fp.name
-    bs = bridge.Session(answer, upload) if bri else None
+    bs = bridge.Session(answer, upload, cid) if bri else None
 
     def feed():
         try:
@@ -2754,6 +2862,9 @@ def run_turn_pc(cid: str, timeout: float = 3600) -> str:
     finally:
         killer.cancel()
         _pc_procs.pop(cid, None)
+        if bs:
+            from . import web_hands
+            web_hands.finish(cid)
         try:
             p.stdin.close()
         except OSError:
@@ -2802,10 +2913,11 @@ def run_turn_hub(cid: str, timeout: float = 3600) -> str:
     paths = [Path(f) for f in msg.get("files") or [] if Path(f).is_file()]
     check_pc_files(paths)
     run = new_run()
+    run["msg"] = msg["id"]
     names = []
     for i, p in enumerate(paths):
         run["action"] = f"Отправляю на сервер: {p.name} ({i + 1}/{len(paths)})"
-        _update_chat(cid, lambda x: x.update(status="running", status_text="", run=dict(run), pending=None, error=None))
+        _update_chat(cid, lambda x: _begin(x, dict(run)))
         names.append(hub.put(cid, p).get("name") or p.name)
     cmd, _env = build_command(c)
     proj = _proj(load(), c.get("project"))
@@ -2816,9 +2928,9 @@ def run_turn_hub(cid: str, timeout: float = 3600) -> str:
     bs = None
     if bri:                      # Claude there, hands here: its calls come in the stream, answers go back by POST
         req["bridge"] = bri
-        bs = bridge.Session(lambda a: hub.bridge_answer(cid, a), upload=lambda p: hub.put(cid, p).get("name") or p.name)
+        bs = bridge.Session(lambda a: hub.bridge_answer(cid, a), upload=lambda p: hub.put(cid, p).get("name") or p.name, cid=cid)
     run["action"] = "Начинает"
-    _update_chat(cid, lambda x: x.update(status="running", status_text="", run=run, pending=None, error=None))
+    _update_chat(cid, lambda x: _begin(x, run))
     t0 = time.time()
     final, err = None, ""
     try:
@@ -2954,8 +3066,8 @@ def start_turn(cid: str) -> bool:
         except ve_llm.LlmError as e:
             log("[cc] turn failed:", e)
             if "не запущена" in str(e):              # Windows is off: the message waits for it (never booted by VG)
-                _update_chat(cid, lambda x: x.update(status="waiting_backend", status_text="Жду: Windows не запущена",
-                                                     wait="vm_vpn"))
+                _update_chat(cid, lambda x: x.update(status="waiting_backend", wait="vm_off",
+                                                     status_text="В очереди: виртуалка с Windows выключена"))
             else:
                 _update_chat(cid, lambda x: x.update(status="error", status_text=str(e)[:300]) if x.get("status") == "running"
                              else x.update(status_text=str(e)[:300]))

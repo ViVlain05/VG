@@ -57,7 +57,12 @@ async function poll() {
       $("times").textContent = `${fmtClock(job.elapsed) || "0:00"} · осталось ~${job.eta == null ? "—" : fmtClock(job.eta)}`;
       show("progress"); lastStatus = "running"; return;
     }
+    if (job && job.status === "done" && shown === "done" && job.id === currentJobId && job.beside?.length) {
+      const m = $("doneMeta");
+      if (!m.dataset.b) { m.dataset.b = "1"; m.textContent += " · txt и srt рядом с файлом"; }
+    }
     if (job && job.status === "done" && lastStatus === "running") {
+      delete $("doneMeta").dataset.b;
       currentJobId = job.id;
       $("doneMeta").textContent = [job.file_name, job.duration ? fmtClock(job.duration) : ""].filter(Boolean).join(" · ");
       show("done"); lastStatus = "done";

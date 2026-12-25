@@ -152,11 +152,57 @@ def transcript_file(job_id: str, fmt: str) -> Path | None:
     return p if d.parent == DATA and p.exists() else None
 
 
+def _own_file(src: Path) -> bool:
+    """Not one of VG's own copies (a dropped screenshot, a cache) and not a folder we can't write to."""
+    s = str(src)
+    return src.is_file() and not s.startswith(str(SUP)) and not any(m in s for m in ("/TemporaryItems/", "/var/folders/")) \
+        and os.access(src.parent, os.W_OK)
+
+
+def _free(p: Path) -> Path:
+    n, q = 2, p
+    while q.exists():
+        q = p.with_name(f"{p.stem} ({n}){p.suffix}")
+        n += 1
+    return q
+
+
+def save_beside(job_id: str) -> list[str]:
+    """transcript.txt / .srt -> «<name>.txt» and «<name>.srt» next to the source (Dima, 2026-12-25)."""
+    m = stored_job(job_id) or {}
+    src = Path(m.get("source_path") or "")
+    if m.get("status") == "error" or not m.get("source_path") or not _own_file(src):
+        return []
+    out = []
+    for fmt in ("txt", "srt"):
+        t = transcript_file(job_id, fmt)
+        if t:
+            dst = _free(src.with_name(f"{src.stem}.{fmt}"))
+            shutil.copyfile(t, dst)
+            out.append(str(dst))
+    return out
+
+
+_beside: dict[str, list[str]] = {}
+
+
+def _watch(job_id: str) -> None:
+    while alive() and not (DATA / job_id / "meta.json").exists():
+        time.sleep(0.5)
+    try:
+        _beside[job_id] = save_beside(job_id)
+    except OSError as e:
+        log("[gm] beside:", e)
+
+
 # ---------------------------------------------------------------- routes
 @bp.get("/api/state")
 def state():
     try:
-        return jsonify(_call("GET", "/api/state", timeout=3).json())
+        d = _call("GET", "/api/state", timeout=3).json()
+        if d.get("job"):
+            d["job"]["beside"] = _beside.get(d["job"].get("id"), [])
+        return jsonify(d)
     except Exception:
         if _proc is not None and _proc.poll() is not None and time.time() - _started_at > 3:
             return jsonify(model_ready=False, model_loading=False, job=None,
@@ -168,7 +214,10 @@ def state():
 def transcribe():
     try:
         r = _call("POST", "/api/transcribe", json=request.get_json(silent=True) or {})
-        return jsonify(r.json()), r.status_code
+        d = r.json()
+        if d.get("ok") and d.get("job_id"):
+            threading.Thread(target=_watch, args=(d["job_id"],), daemon=True, name="gm-beside").start()
+        return jsonify(d), r.status_code
     except Exception:
         return jsonify(ok=False, error="Модель ещё загружается"), 409
 

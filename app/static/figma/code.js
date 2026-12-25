@@ -83,11 +83,12 @@ function tree(nodes, max) {
   if (left <= 0) out.push('… (дальше обрезано, остальное читай кодом)');
   return out.join('\n');
 }
-async function shot(n) {
+async function shot(n, max) {
+  max = max || 1400;
   if (!n || typeof n.exportAsync !== 'function' || !n.width) return null;
   var side = Math.max(n.width, n.height);
   var o = { format: 'PNG' };
-  if (side > 1400) o.constraint = { type: n.width >= n.height ? 'WIDTH' : 'HEIGHT', value: 1400 };
+  if (side > max) o.constraint = { type: n.width >= n.height ? 'WIDTH' : 'HEIGHT', value: max };
   try { return figma.base64Encode(await n.exportAsync(o)); } catch (e) { return null; }
 }
 async function context() {
@@ -98,7 +99,10 @@ async function context() {
     var top = figma.currentPage.children;
     t += 'Ничего не выделено. На странице (' + top.length + '):\n' + top.slice(0, 60).map(line).join('\n');
   }
-  return { context: t, image: sel.length === 1 ? await shot(sel[0]) : null };
+  var pics = [];                                // photos picked on the canvas: «сделай как вот эти»
+  for (var i = 0; i < sel.length && i < 6; i++) { var b = await shot(sel[i], sel.length > 1 ? 1000 : 1400); if (b) pics.push({ id: sel[i].id, name: sel[i].name, b64: b }); }
+  if (sel.length > 6) t += '\nКартинками приложены только первые 6 из выделенного.';
+  return { context: t, images: pics };
 }
 function selection() {
   var s = figma.currentPage.selection;
@@ -117,16 +121,26 @@ function text(v) {
     return s === undefined ? String(v) : s;
   } catch (e) { return String(v); }
 }
-async function run(code) {
+// the person's files by number (figma_files.HOW): VG sends the ones the code names
+function given(data) {
+  function one(n) { var f = (data || {})[n]; if (!f) throw new Error('файла ' + n + ' нет среди приложенных или он другого вида'); if (f.err) throw new Error('файл ' + n + ': ' + f.err); return f; }
+  function bytes(n) { var f = one(n); if (!f.b64) throw new Error('файл ' + n + ' — не картинка и не видео'); return figma.base64Decode(f.b64); }
+  return {
+    img: async function (n) { return { hash: figma.createImage(bytes(n)).hash, width: one(n).w, height: one(n).h }; },
+    video: async function (n) { return { hash: (await figma.createVideoAsync(bytes(n))).hash, width: one(n).w, height: one(n).h }; },
+    text: async function (n) { return one(n).text; }
+  };
+}
+async function run(code, data) {
   var logs = [], node = null;
   function log() { logs.push(Array.prototype.map.call(arguments, text).join(' ')); }
   function show(n) { node = n; }
   if (/figma\s*\.\s*(closePlugin|showUI|ui)\b|\bfetch\s*\(/.test(code)) return { ok: false, result: 'Ошибка: closePlugin, showUI, ui и fetch здесь нельзя' };
   if (figma.commitUndo) figma.commitUndo();             // so that ⌘Z takes back exactly this step
-  var ok = true, res;
+  var ok = true, res, mine = given(data);
   try {
-    var fn = (0, eval)('(async function (figma, log, show) {\n' + code + '\n})');
-    res = 'OK: ' + text(await fn(figma, log, show));
+    var fn = (0, eval)('(async function (figma, log, show, img, video, text) {\n' + code + '\n})');
+    res = 'OK: ' + text(await fn(figma, log, show, mine.img, mine.video, mine.text));
   } catch (e) {
     ok = false;
     res = 'Ошибка: ' + (e && e.message ? e.message : String(e)) + '\nЧасть кода до ошибки могла уже выполниться — проверь.';
@@ -155,7 +169,7 @@ async function message(m) {
   if (m.type === 'ready') { figma.ui.postMessage({ type: 'init', min: st.min, pref: st.pref }); figma.ui.postMessage({ type: 'room', h: room() }); return selection(); }
   if (!m.id) return;
   var r;
-  try { r = m.type === 'context' ? await context() : m.type === 'run' ? await run(m.code) : m.type === 'http' ? await http(m) : {}; }
+  try { r = m.type === 'context' ? await context() : m.type === 'run' ? await run(m.code, m.data) : m.type === 'http' ? await http(m) : {}; }
   catch (e) { r = { ok: false, result: 'Ошибка: ' + String(e && e.message || e), context: '' }; }
   figma.ui.postMessage({ type: 'reply', id: m.id, r: r });
 }

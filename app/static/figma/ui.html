@@ -43,6 +43,14 @@ textarea::-webkit-scrollbar { display:none; }
 #box { position:relative; flex:none; display:flex; align-items:flex-end; gap:8px; padding:8px; background:var(--pill); border-radius:18px; box-shadow:var(--shadow); }
 textarea { flex:1; min-width:0; border:0; outline:0; resize:none; background:none; color:inherit; font:inherit; font-size:15px; line-height:21px; height:21px; padding:0 2px; margin:calc(7px + var(--n,0em)) 0 calc(7px - var(--n,0em)); overflow:hidden; }      /* margins, not padding: a scrolled text would show half a line there */
 textarea::placeholder { color:var(--ink2); }
+/* files for the AI: dropped on the bar or pasted; the row is there only while there is something in it */
+#att { display:none; } #box.att { flex-wrap:wrap; row-gap:5px; } #box.att #att { display:flex; order:-2; flex:0 0 100%; gap:7px; overflow-x:auto; padding:1px 1px 2px; } #att::-webkit-scrollbar { display:none; }
+.at { position:relative; flex:none; width:46px; height:46px; border-radius:11px; background:var(--hov) center/cover no-repeat; display:grid; place-items:center; overflow:hidden; color:var(--ink2); font-size:10.5px; font-weight:650; }
+.at .tm { position:absolute; left:3px; bottom:3px; padding:0 4px; border-radius:5px; background:rgba(0,0,0,.62); color:#fff; font-size:10px; line-height:14px; font-weight:600; font-variant-numeric:tabular-nums; }
+.at.prep::after { content:""; position:absolute; inset:0; margin:auto; width:20px; height:20px; border-radius:50%; border:2.5px solid rgba(255,255,255,.45); border-top-color:#fff; box-shadow:0 0 0 20px rgba(0,0,0,.34); background:rgba(0,0,0,.34); animation:turn .8s linear infinite; } @keyframes turn { to { transform:rotate(360deg); } }
+.at .rm { position:absolute; top:3px; right:3px; width:17px; height:17px; border-radius:50%; background:rgba(0,0,0,.66); color:#fff; display:grid; place-items:center; opacity:0; z-index:1; } .at:hover .rm, .at .rm:focus-visible { opacity:1; } .at .rm svg { width:10px; height:10px; stroke-width:3; }
+.ats { display:flex; flex-wrap:wrap; gap:6px; margin:calc(2px - var(--n,0em)) -4px 11px; white-space:normal; } .ats:last-child { margin-bottom:calc(-1px + var(--n,0em)); } .ats .at { width:64px; height:64px; background-color:var(--pill); } .at.prep .tm { display:none; }
+#box.over { box-shadow:var(--shadow), 0 0 0 2px var(--act); }
 .ib { width:35px; height:35px; border-radius:11px; display:grid; place-items:center; flex:none; color:var(--ink2); }
 .ib:hover { background:var(--hov); color:var(--ink); }
 #star { color:#fff; background:var(--act); }          /* like Figma's own active tool */
@@ -84,7 +92,7 @@ textarea::placeholder { color:var(--ink2); }
 .hidden { display:none !important; }
 /* folded: only the star, like the ✦ button in the board's toolbar */
 body.min { background:var(--pill); }
-body.min #grip, body.min #grip2, body.min #log, body.min #menu, body.min #load, body.min #sig, body.min #brg, body.min #sp, body.min #t, body.min #mic, body.min #go { display:none; }
+body.min #grip, body.min #grip2, body.min #log, body.min #menu, body.min #load, body.min #sig, body.min #brg, body.min #sp, body.min #t, body.min #att, body.min #mic, body.min #go { display:none; }
 body.min #wrap { inset:0; } body.min #box { width:100%; height:100%; padding:0; border-radius:0; box-shadow:none; background:none; align-items:center; justify-content:center; }
 body.min #star { width:44px; height:40px; background:none; color:var(--ink); } body.min #star:hover { background:var(--hov); }
 body.min.busy #star { color:var(--ont); animation:pulse 1.4s ease-in-out infinite; } body.min.news #star { background:var(--act); color:#fff; }
@@ -108,6 +116,7 @@ body.min.busy #star { color:var(--ont); animation:pulse 1.4s ease-in-out infinit
   <div id="load" class="hidden"></div>
   <div id="box">
     <div id="grip2" title="Потяни вверх — поле станет выше. Двойной клик — как было"></div>
+    <div id="att"></div>
     <button class="ib" id="star"></button>
     <button class="ib" id="brg" title="Чаты и модель" aria-label="Чаты и модель" aria-haspopup="true"><svg width="20" height="20" viewBox="0 0 24 24" style="stroke-width:2.2"><path d="M4.5 6.5h15M4.5 12h15M4.5 17.5h15"/></svg></button>
     <button class="ib hidden" id="sig" aria-haspopup="true"></button>
@@ -128,7 +137,7 @@ const CHECK = '<svg width="15" height="15" viewBox="0 0 24 24" style="stroke-wid
 const BARS = '<svg viewBox="0 0 18 14"><rect class="b1" x="1" y="9" width="4" height="4" rx="1"/><rect class="b2" x="7" y="5" width="4" height="8" rx="1"/><rect class="b3" x="13" y="1" width="4" height="12" rx="1"/></svg>';
 $("sig").innerHTML = BARS;
 $("star").innerHTML = '<svg viewBox="0 0 24 24" style="fill:currentColor;stroke:none"><path transform="translate(0 2)" d="M12 2.5c.5 4.6 2.9 7 7.5 7.5v.1c-4.6.5-7 2.9-7.5 7.5h-.1c-.5-4.6-2.9-7-7.5-7.5v-.1c4.6-.5 7-2.9 7.5-7.5z"/></svg>';
-let chat = null, chatEngine = null, busy = null, online = false, hist = [], seq = 0, spare = false, note = "", engines = [], pref = {}, mic = "", canMic = false, sel = "", off = "", ctx = null, lines = [], talk = null, tab = "chats", open_ = "", tucked = false, fresh_ = false, cap = false, keyBad = false, talks = [], lims = null, left = 0;
+let chat = null, chatEngine = null, busy = null, online = false, hist = [], seq = 0, spare = false, note = "", engines = [], pref = {}, mic = "", canMic = false, sel = "", off = "", ctx = null, lines = [], talk = null, tab = "chats", open_ = "", tucked = false, fresh_ = false, cap = false, keyBad = false, talks = [], lims = null, left = 0, att = [], files = [], over = false;
 const wait = {};
 
 /* the plugin's main thread */
@@ -163,9 +172,9 @@ const BASE = 51 + EDGE;                 // the bar with one line of text: height
 let most = 126;
 function fit() {
   if (B.contains("min")) return;
-  const bx = $("box").classList, no = tucked || log.classList.contains("hidden"), ts = t.scrollTop; bx.remove("two"); t.style.height = "21px";
+  const bx = $("box").classList, no = tucked || log.classList.contains("hidden"), ts = t.scrollTop, row = att.length ? 53 : 0; bx.toggle("att", !!row); bx.remove("two"); t.style.height = "21px";
   if (pref.t || (t.value && t.scrollHeight > 26)) bx.add("two");
-  most = Math.max(63, ROOM - 68 - EDGE - (no ? 0 : 108));
+  most = Math.max(63, ROOM - 68 - EDGE - row - (no ? 0 : 108));
   const h = Math.max(21, pref.t ? Math.min(pref.t, most) : Math.min(t.scrollHeight, 21 * 6, most));
   t.style.height = h + "px"; t.style.overflowY = t.scrollHeight > h + 1 ? "auto" : "hidden"; t.scrollTop = ts;
   const box = $("box").offsetHeight + EDGE, menu = $("load").classList.contains("hidden") ? $("menu") : $("load");
@@ -222,12 +231,12 @@ function fold(on, quiet) {
 function msg(cls, text) { log.classList.remove("hidden"); const d = document.createElement("div"); d.className = "m " + cls; d.textContent = text; log.append(d); if (cls !== "busy") lines.push({ c: cls, t: text }); if (tucked && cls !== "busy" && cls !== "user") fresh_ = true; fit(); hint(); return d; }
 function state() {
   go.innerHTML = busy ? STOP : SEND; go.title = busy ? "Остановить" : "Отправить (Enter)"; go.setAttribute("aria-label", go.title);
-  go.disabled = busy ? !!busy.compact : (!t.value.trim() || !online);
+  go.disabled = busy ? !!busy.compact : ((!t.value.trim() && !att.length) || !online);
   $("new").classList.toggle("hidden", !!busy); B.toggle("busy", !!busy);
   if (HOST) post({ type: "busy", busy: !!busy });
   signal(); if (tucked) hint();
 }
-function hint() { t.placeholder = off || (mic === "rec" ? "Говори…" : getting ? getting : tucked && busy ? "Работаю… нажми, чтобы открыть чат" : tucked && fresh_ ? "Есть ответ, нажми, чтобы посмотреть" : sel || "С чего начнём?"); }
+function hint() { t.placeholder = over ? "Отпусти, и я возьму файлы" : off || (mic === "rec" ? "Говори…" : getting ? getting : tucked && busy ? "Работаю… нажми, чтобы открыть чат" : tucked && fresh_ ? "Есть ответ, нажми, чтобы посмотреть" : att.length ? "Что с этим сделать?" : sel || "С чего начнём?"); }
 
 /* what answers: the pick is kept, «Max» is not offered here (Dima, 2026-12-23: four levels fit) */
 const setEngines = (list) => { engines = list.map(e => ({ ...e, efforts: e.efforts.filter(x => x.key !== "max"), effort: e.effort === "max" ? "extra" : e.effort })); };
@@ -310,7 +319,7 @@ function captured(e) {
 /* the chats are kept by VG (figma.py TALKS): this page writes down what is on screen, the AI's own session goes on in cc */
 function keep(text) {
   if (!talk) talk = { id: Math.random().toString(36).slice(2, 12).padEnd(8, "0"), title: text.replace(/\s+/g, " ").slice(0, 60), file: "" };
-  api("talk", { ...talk, chat, engine: chatEngine, hist: hist.slice(-6), lines }).then(news).catch(() => {});
+  api("talk", { ...talk, chat, engine: chatEngine, hist: hist.slice(-6), lines, files }).then(news).catch(() => {});
 }
 /* everything the menu and the card show is fetched beforehand: they open at once, and are redrawn only if something is new */
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -322,13 +331,13 @@ function news() {
 async function back(id) {
   try {
     const r = await api("talk?id=" + id), x = r.talk; if (busy) return;
-    menu(false); wipe(); tuck(false); talk = { id: x.id, title: x.title, file: x.file }; chat = x.chat; chatEngine = x.engine; hist = x.hist || []; ctx = r.ctx;
+    menu(false); wipe(); tuck(false); talk = { id: x.id, title: x.title, file: x.file }; chat = x.chat; chatEngine = x.engine; hist = x.hist || []; ctx = r.ctx; files = x.files || []; const have = Object.fromEntries((r.files || []).map(f => [f.id, f]));
     if (engines.some(e => e.key === x.engine)) pref.engine = x.engine;
-    for (const m of x.lines) { const d = mk("div", "m " + m.c, m.t); log.append(d); } lines = x.lines; log.classList.toggle("hidden", !lines.length);
+    for (const m of x.lines) { const d = mk("div", "m " + m.c, m.t); if (m.f) shown(d, m.f.map(id => have[id]).filter(Boolean)); log.append(d); } lines = x.lines; log.classList.toggle("hidden", !lines.length);
     state(); fit(); log.scrollTop = log.scrollHeight; t.focus();
   } catch (e) { menu(false); msg("err", e.message); }
 }
-function wipe() { tuck(false); chat = null; ctx = null; hist = []; lines = []; talk = null; log.querySelectorAll(".m").forEach(x => x.remove()); log.classList.add("hidden"); }
+function wipe() { tuck(false); chat = null; ctx = null; hist = []; lines = []; talk = null; files = []; log.querySelectorAll(".m").forEach(x => x.remove()); log.classList.add("hidden"); }
 
 /* the load on the plan's limit: every step the AI reads the whole chat again, so a long chat makes each answer dearer.
    Levels as in VG's chats (cc.js sigLevel): under 200K tokens, 200–500K, over 500K or 70 % of the window. Claude only. */
@@ -388,35 +397,93 @@ async function answer(job, live) {
   }
 }
 
+/* files for the AI (figma_files.py). VG gets them ready while the person is still writing: a video becomes frames and a text */
+const CROSS = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>', clock = (s) => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
+function tile(f, rm) {
+  const e = mk("div", "at" + (f.state === "prep" ? " prep" : "")); e.title = f.name + (f.step ? " · " + f.step : "");
+  if (f.thumb) e.style.backgroundImage = `url(${f.thumb})`; else if (f.state !== "prep") e.append(mk("span", "", (/\.([^.]{1,5})$/.exec(f.name) || ["", "файл"])[1].toUpperCase()));
+  if (f.dur) e.append(mk("span", "tm", clock(f.dur)));
+  if (rm) { const b = mk("button", "rm"); b.innerHTML = CROSS; b.title = "Убрать"; b.setAttribute("aria-label", "Убрать " + f.name); b.onclick = () => { rm(); t.focus(); }; e.append(b); }
+  return e;
+}
+function shown(d, list) { if (!list.length) return; const r = mk("div", "ats"); list.forEach(f => r.append(tile({ ...f, state: "" }))); d.prepend(r); }
+let drawn = "";
+function chips() {
+  const k = JSON.stringify(att.map(f => [f.key, f.state, f.thumb && 1, f.dur, f.step])); if (k === drawn) return; drawn = k;
+  const el = $("att"), x = el.scrollLeft; el.textContent = ""; att.forEach(f => el.append(tile(f, () => { att = att.filter(y => y !== f); chips(); }))); el.scrollLeft = x;
+  fit(); hint(); state();
+}
+let keyN = 0;
+/* made = a promise of the file's record in VG */
+function take(name, made) {
+  if (att.length >= 20) return msg("err", "За один раз — до 20 файлов");
+  const f = { key: ++keyN, name, state: "prep", step: "" }; att.push(f); chips(); el_end();
+  f.done = (async () => {
+    try {
+      Object.assign(f, await made); chips();
+      for (let bad = 0; f.state === "prep";) { await sleep(600); try { Object.assign(f, (await api("file?id=" + f.id)).file); bad = 0; } catch (e) { if (!e.net || ++bad > 8) throw e; } chips(); }
+      if (f.state === "error") throw new Error(f.error);
+    } catch (e) { f.state = "error"; att = att.filter(y => y !== f); chips(); msg("err", e.message || "Файл не получилось взять"); }
+  })();
+}
+const el_end = () => { $("att").scrollLeft = 1e6; };
+async function upload(f, name) {
+  let r; try { r = await (await fetch(URL_ + "file?name=" + encodeURIComponent(name), { method: "POST", headers: { "X-VG-Token": TOKEN, "Content-Type": "application/octet-stream" }, body: f })).json(); } catch { throw new Error("Файл не передался. Проверь, открыт ли VG"); }
+  if (!r.ok) throw new Error(r.error); return r.file;
+}
+const named = (f) => /\.[^.]+$/.test(f.name || "") ? f.name : (f.name || "картинка") + "." + ((f.type || "").split("/")[1] || "png").replace("jpeg", "jpg").replace("quicktime", "mov").replace(/\+.*/, "");
+const takeFiles = (list) => list.forEach(f => take(named(f), upload(f, named(f))));
+function setOver(on) { if (on === over) return; over = on; $("box").classList.toggle("over", on); hint(); }
+let leave = 0;
+document.addEventListener("dragover", (e) => { if (![...e.dataTransfer.types].some(x => /files|uri-list|html/i.test(x))) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; clearTimeout(leave); leave = setTimeout(() => setOver(false), 700); setOver(true); });
+document.addEventListener("dragleave", (e) => { if (!e.relatedTarget) setOver(false); });
+/* Finder's files never get here over Figma: the panel takes them itself, with their real paths (figma_bar._drop -> vg.files) */
+document.addEventListener("drop", (e) => {
+  const d = e.dataTransfer, list = [...d.files]; if (!list.length && ![...d.types].some(x => /uri-list|html/i.test(x))) return;
+  e.preventDefault(); setOver(false); if (list.length) { takeFiles(list); return t.focus(); }
+  const im = new DOMParser().parseFromString(d.getData("text/html") || "", "text/html").querySelector("img[src]"), u = (im && im.getAttribute("src")) || (d.getData("text/uri-list") || "").split(/\r?\n/).find(x => x && x[0] !== "#") || "";
+  if (/^(https?:|data:image\/)/i.test(u)) take("картинка", api("file", { url: u }).then(r => r.file)); t.focus();
+});
+t.addEventListener("paste", (e) => {
+  const d = e.clipboardData, list = [...d.files], txt = d.getData("text/plain").trim();
+  if (list.length && (!txt || /^https?:\S+$/.test(txt) || list.some(f => f.name === txt))) { e.preventDefault(); takeFiles(list); }
+});
+
 async function ask(text) {
   const p = pick(); if (!p) return;
   const job = busy = { stop: false }, engine = p.e.key;
-  menu(false); tuck(false); msg("user", text); t.value = ""; state(); keep(text);
+  const mine = att; att = []; chips();
+  menu(false); tuck(false); const own = msg("user", text), line = lines[lines.length - 1]; shown(own, mine); t.value = ""; state(); keep(text || mine.map(f => f.name).join(", "));
   const row = msg("busy", ""); row.innerHTML = '<i class="dots"><b></b><b></b><b></b></i><span></span>';
-  const live = row.lastElementChild; live.textContent = "Смотрит на файл…"; fit();
+  const live = row.lastElementChild; live.textContent = mine.length ? "Готовлю файлы…" : "Смотрит на файл…"; fit();
   const said = []; note = "";
   try {
+    for (const f of mine) { let on = true; f.done.then(() => { on = false; }); while (on && !job.stop) { live.textContent = f.step || "Готовлю файлы…"; await sleep(150); } }
+    const good = mine.filter(f => f.state === "ready"); line.f = good.map(f => f.id); files.push(...line.f);
+    const nums = files.map((id, i) => ({ id, n: i + 1 })), fresh1 = nums.filter(x => line.f.includes(x.id));
+    if (mine.length && !job.stop) { live.textContent = "Смотрит на файл…"; own.querySelector(".ats")?.remove(); shown(own, good); if (!text && !good.length) { own.remove(); lines = lines.filter(x => x !== line); throw new Error("Попробуй другие файлы"); } }
     if (chatEngine !== engine) { chat = null; ctx = null; }
-    const c = await main("context"), f = /^Файл "(.*)", страница "/.exec(c.context || ""); if (f && talk) talk.file = f[1];
-    let out = { text, context: c.context, image: c.image, history: hist.slice(-6).join("\n") };
+    const c = job.stop ? {} : await main("context"), f = /^Файл "(.*)", страница "/.exec(c.context || ""); if (f && talk) talk.file = f[1];
+    let out = { text: text || "Посмотри, что я приложил, и коротко скажи, что это.", files: fresh1, context: c.context, image: c.image, images: c.images, history: hist.slice(-6).join("\n") };
     for (let i = 0; ; i++) {
       if (job.stop) break;
       if (!note) live.textContent = "Думает…";
-      chat = (await api("send", { ...out, chat, engine, model: p.m && p.m.key, effort: p.l && p.l.key })).chat; chatEngine = engine;
+      chat = (await api("send", { ...out, all: nums, chat, engine, model: p.m && p.m.key, effort: p.l && p.l.key })).chat; chatEngine = engine;
       const r = await answer(job, live);
       if (!r || job.stop) break;
       if (r.say) said.push(plain(r.say));
-      if (!r.code) { if (!r.say) throw new Error("Пустой ответ — попробуй ещё раз"); row.remove(); msg("ai", plain(r.say)); break; }
+      if (!r.code && !r.look) { if (!r.say) throw new Error("Пустой ответ — попробуй ещё раз"); row.remove(); msg("ai", plain(r.say)); break; }
       if (i >= STEPS) { msg("step", "Остановился: слишком много шагов. Напиши «продолжай»."); break; }
       note = r.say ? plain(r.say).split("\n")[0].slice(0, 150) : note; live.textContent = note || "Рисует…"; fit(); await sleep(30);
-      const x = await main("run", { code: r.code });
+      if (r.look) { if (!r.say) live.textContent = note = "Смотрю этот кусок ближе…"; out = { look: r.look }; continue; }
+      const x = await main("run", HOST ? { code: r.code, files: nums } : { code: r.code, data: nums.length ? (await api("filedata", { code: r.code, files: nums })).data : {} });
       out = { result: x.result, image: x.image };
     }
     if (job.stop) msg("step", "Остановлено. Что уже нарисовано, осталось — отменить можно ⌘Z.");
   } catch (e) { msg("err", e.message); if (e.net) { online = false; hello(); } }
   row.remove();
-  hist.push("Человек: " + text.slice(0, 500)); if (said.length) hist.push("Ты: " + said.join(" ").slice(0, 700));
-  busy = null; keep(text); state(); fit();
+  hist.push("Человек: " + (text || "приложил файлы").slice(0, 500)); if (said.length) hist.push("Ты: " + said.join(" ").slice(0, 700));
+  busy = null; keep(text || "Файлы"); state(); fit();
   if (HOST) post({ type: "news" });
   if (B.contains("min")) B.add("news"); else t.focus();           // folded meanwhile: the star shows there is an answer
 }
@@ -471,7 +538,7 @@ document.addEventListener("keydown", (e) => { if (cap) return captured(e);
   if (e.target === t && e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!busy && !go.disabled) ask(t.value.trim()); }
   if (e.key === "Escape") { if (!$("menu").classList.contains("hidden")) menu(false); else if (!$("load").classList.contains("hidden")) load(false); else if (HOST) post({ type: "fold" }); else if (!B.contains("min")) fold(true); }
 });
-go.onclick = () => { if (busy) { if (!busy.compact) busy.stop = true; } else if (t.value.trim()) ask(t.value.trim()); };
+go.onclick = () => { if (busy) { if (!busy.compact) busy.stop = true; } else if (!go.disabled) ask(t.value.trim()); };
 $("new").onclick = fresh;
 setInterval(() => { if (online && !busy) api("ping").catch(() => { online = false; hello(); }); }, 30000);
 let width = innerWidth;
@@ -495,6 +562,8 @@ if (HOST) {
     sel: (m) => { if (!STARV) setSel(m); },
     side: (x) => { const was = left; left = x; if (!STARV && (was >= 330) !== (x >= 330)) fit(); },
     away: () => { if (!$("menu").classList.contains("hidden")) menu(false); if (!$("load").classList.contains("hidden")) load(false); if (!pull) tuck(true); },
+    files: (list) => { setOver(false); for (const f of list) take(f.name, Promise.resolve(f)); t.focus(); },
+    nofile: (why) => { setOver(false); msg("err", why); },
     key: (ok) => { keyBad = !ok; if (tab === "keys" && !$("menu").classList.contains("hidden")) menu(true); },
     room: (h) => { ROOM = Math.max(260, h); if (!STARV) fit(); },
     shown: () => { const c = document.documentElement.classList; c.remove("pop"); void document.body.offsetWidth; c.add("pop"); capture(false); tuck(false); fit(); t.focus(); },
@@ -519,7 +588,7 @@ async function agent() {
   const say = (quick) => api("agent", { id, sel: told, vis: document.visibilityState, dark: document.documentElement.classList.contains("figma-dark"), quick });
   const work = (r) => { for (const c of r.cmds || []) {
     if (c.type === "quit") return post({ type: "quit" });
-    plugin(c.type, { code: c.code }).then(x => api("agent/reply", { id, cid: c.cid, r: x })).catch(() => {});
+    plugin(c.type, { code: c.code, data: c.data }).then(x => api("agent/reply", { id, cid: c.cid, r: x })).catch(() => {});
   } };
   nudge = () => { if (win === false) say(true).then(work).catch(() => {}); };      // at once: the long poll may hang for 3 s
   document.addEventListener("visibilitychange", () => nudge());

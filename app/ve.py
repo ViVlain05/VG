@@ -848,7 +848,7 @@ def _cut_wheres() -> list[dict]:
     out = [{"key": "auto", "label": "Авто", "note": "комп или сервер, если свободен; занят — этот компьютер"}]
     if pc_remote.configured():
         out.append({"key": "pc", "label": "Комп", "note": "Claude Code на компе (WSL)"})
-    if hub.connected():
+    if hub.claude_on():
         out.append({"key": "hub", "label": "Сервер", "note": "Claude Code на сервере · " + (hub.cfg().get("name") or "")})
     if not IS_WIN and ve_llm.prlctl():
         out.append({"key": "vm", "label": "Windows (виртуалка)", "note": "Claude Code в Windows на этом Mac"})
@@ -926,7 +926,7 @@ def cut_missing(j: "Job | None", kind: str, start_vm: bool = False, force: bool 
                 return ["VPN на компе"], st
         else:
             from . import hub
-            if not hub.connected():
+            if not hub.claude_on():
                 return ["подключение к серверу"], st
         return [], st
     if st["backend"] in ("grok", "claude_cli", "local"):

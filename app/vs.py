@@ -67,8 +67,10 @@ bp = Blueprint("vs", __name__)
 
 def settings() -> dict:
     s = {"direction": "auto", "keep_background": True, "multi_speaker": True, "save_voice": False,
-         "out_mode": "downloads", "where": "mac"}    # where: "pc" = the heavy middle runs on the home PC (pipeline.remote_core)
+         "out_mode": "beside", "where": "mac", "v": 0}    # where: "pc" = the heavy middle runs on the home PC (pipeline.remote_core)
     s.update(read_json(SETTINGS, {}))
+    if s["v"] < 2:                      # 2026-12-25: next to the source by default; the old default was saved with any setting
+        s.update(out_mode="beside", v=2)
     return s
 
 

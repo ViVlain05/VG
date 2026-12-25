@@ -214,6 +214,7 @@ const W = {
     // Windows flicker (2026-12-07): rebuilding the list every 1.5 s blanked the WebView for a frame. Same rows and
     // states -> only the % and bars move; the list is rebuilt only when something really changed.
     const hub = this.chosen.has("cc") ? await api("/api/hub").catch(() => ({})) : null;
+    if (hub && hub.claude === false) hub.connected = false;          // a plain code: Claude Code still needs its own
     if (!$("su-parts")) return;
     const sig = r.parts.map(x => [x.key, x.installed, x.soon, x.state, x.state === "running" ? x.msg : "", x.error].join(":")).join("|")
       + (hub ? `|hub:${!!hub.connected}:${hub.name || ""}` : "");

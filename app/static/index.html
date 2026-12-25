@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>VG</title>
 <link rel="stylesheet" href="/static/vg.css">
+<link rel="stylesheet" href="/static/player.css">
 <script src="/static/persist.js"></script>
 </head>
 <body>
@@ -17,6 +18,9 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="17" height="4.2" rx="1.4"/><rect x="3.5" y="9.9" width="17" height="4.2" rx="1.4"/><path d="M3.5 17.3h9"/><path d="M16.5 15.8v4.4M14.3 18h4.4"/></svg>
       <i class="jb-badge hidden" id="jobsBadge"></i>
     </button>
+    <button class="fbbtn hidden" id="fb-btn" title="Сообщить об ошибке или предложить идею" aria-label="Сообщить об ошибке">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.2"/><path d="M10.4 7.6h3.2v2.8h2.8v3.2h-2.8v2.8h-3.2v-2.8H7.6v-3.2h2.8z"/></svg>
+    </button>
     <button class="dlbtn hidden" id="dlBtn" title="Загрузка моделей" aria-label="Загрузка моделей">
       <svg viewBox="0 0 24 24"><circle class="dl-track" cx="12" cy="12" r="9.5"/><circle class="dl-arc" id="dlArc" cx="12" cy="12" r="9.5"/><path class="dl-ar" d="M12 7.5v8M8.8 12.6 12 15.8l3.2-3.2"/></svg>
     </button>
@@ -26,19 +30,21 @@
     </button>
     <nav class="modes" id="modes">
       <span class="pill" id="pill"></span>
-      <button class="m sec" data-tab="tg" data-mode="tg" id="tgTab" title="Telegram внутри VG — перетаскивай картинки на доску"><b>TG</b><i class="dot"></i></button>
-      <button class="m sec" data-tab="web" data-mode="web" id="webTab" title="Браузер внутри VG"><b>WEB</b><i class="dot"></i></button>
+      <button class="m sec hidden" data-tab="tg" data-mode="tg" id="tgTab" title="Telegram внутри VG — перетаскивай картинки на доску"><b>TG</b><i class="dot"></i></button>
+      <i class="msep"></i>
+      <button class="m sec hidden" data-tab="web" data-mode="web" id="webTab" title="Браузер внутри VG"><b>WEB</b><i class="dot"></i></button>
+      <i class="msep"></i>
       <button class="m sec" data-tab="sp" data-mode="sp" id="spTab" title="Доска — идеи, контент-план, материалы"><b>SP</b><i class="dot"></i></button>
-      <i class="msep" id="modesSep0"></i>
+      <i class="msep"></i>
+      <button class="m sec" data-tab="dk" data-mode="dk" id="dkTab" title="Диски: сервер, Яндекс, Google"><b>DISK</b><i class="dot"></i></button>
+      <i class="msep"></i>
       <button class="m cc on" data-tab="ai" data-mode="cc" id="aiTab" title="ИИ: CC — Claude Code · LAI — локальная модель (⌘5) · наведи — все"><b id="aiLabel">LAI</b><i class="dot"></i></button>
-      <i class="msep" id="modesSep"></i>
+      <i class="msep"></i>
       <button class="m sec" data-tab="ve" data-mode="ve" id="veTab" title="Монтаж и загрузка видео (⌘1)"><b>VE</b><i class="dot"></i></button>
-      <button class="m sec" data-tab="ad" data-mode="gm" id="adTab" title="Аудио · наведи — все"><b>AD</b><i class="dot"></i></button>
-      <button class="m sec" data-tab="ph" data-mode="img" id="phTab" title="Фото · наведи — все"><b>PH</b><i class="dot"></i></button>
-      <button class="m sec" data-tab="tr" data-mode="tr" id="trTab" title="Переводчик RU ↔ EN (⌘7)"><b>TR</b><i class="dot"></i></button>
+      <i class="msep"></i>
+      <button class="m sec" data-tab="more" data-mode="gm" id="moreTab" title="Остальные инструменты" aria-haspopup="menu"><b>MORE</b><i class="dot"></i></button>
       <div class="submenu" id="aisub" role="menu"></div>
-      <div class="submenu names" id="adsub" role="menu"></div>
-      <div class="submenu names" id="phsub" role="menu"></div>
+      <div class="submenu names tiles" id="moresub" role="menu"></div>
     </nav>
   </header>
 
@@ -71,6 +77,8 @@
     <section class="view" id="view-tg"><div class="pv" data-pane="tg"></div></section>
       <section class="view" id="view-web"><div class="pv" data-pane="web"></div></section>
       <section class="view" id="view-sp"><div class="sp-root" id="sp-root"></div><div class="sp-split hidden" id="sp-split"><i class="sp-div" id="sp-div"></i><div class="pv" id="sp-pv"></div></div></section>
+    <!-- ================= DISK: облака и сервер (static/disks.js) ================= -->
+    <section class="view" id="view-dk"><div class="dk" id="dk-root"></div></section>
     <!-- ================= VS ================= -->
     <section class="view" id="view-vs">
       <div class="wrap">
@@ -357,6 +365,7 @@
           <div class="cc-opts" id="cc-opts">
             <button class="cc-opt" id="cc-folder" title="Где работает сессия"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg><span id="cc-folderName">Монтаж</span><i class="chev"></i></button>
             <button class="cc-opt" id="cc-dev" title="Где работает Claude Code"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="11" rx="2"/><path d="M9 19.5h6M12 16v3.5"/></svg><span id="cc-devName">Авто</span><i class="chev"></i></button>
+            <button class="cc-opt cc-globe" id="cc-globe" type="button" title="Браузер рядом с чатом: Claude видит его и работает в нём вместе с тобой"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.5 3.8 5.4 3.8 8.5s-1.2 6-3.8 8.5c-2.6-2.5-3.8-5.4-3.8-8.5s1.2-6 3.8-8.5z"/></svg></button>
             <span class="cc-optgap" id="cc-optgap"></span>
             <button class="cc-opt cc-sig hidden" id="cc-sig" type="button" title="Нагрузка на лимит"></button>
             <button class="cc-opt" id="cc-model" title="Модель"><span id="cc-modelName">Sonnet 5.5</span><i class="chev"></i></button>
@@ -364,6 +373,7 @@
           </div>
         </div>
       </div>
+      <div class="cc-web hidden" id="cc-web"><i class="sp-div" id="cc-webdiv"></i><div class="pv" id="cc-pv"></div></div>
       <div class="cc-menu hidden" id="cc-menu"></div>
       <div class="cc-sigpop hidden" id="cc-sigPop" role="dialog" aria-label="Нагрузка на лимит"></div>
     </section>
@@ -474,7 +484,7 @@
       <header><h2>Подключиться к серверу</h2><button class="close" id="pair-close" aria-label="Закрыть">×</button></header>
       <div class="pair-steps" id="pair-steps">
         <div class="pair-step">
-          <p>Введи код, который дал владелец сервера. Claude Code заработает здесь: свои проекты и чаты, файлы — на сервере.</p>
+          <p>Введи код, который дал владелец сервера.</p>
           <input id="pair-code" placeholder="ABC123@….ts.net" autocomplete="off" spellcheck="false">
           <button class="btn primary" id="pair-next">Дальше</button>
         </div>
@@ -485,6 +495,20 @@
         </div>
       </div>
       <small class="pair-err" id="pair-err"></small>
+    </div>
+  </div>
+
+  <div class="modal hidden" id="givem">
+    <div class="sheet small give">
+      <header><h2 id="give-title">Новый код</h2><button class="close" id="give-close" aria-label="Закрыть">×</button></header>
+      <div class="give-body">
+        <div class="srow"><div class="stx"><b>Claude Code</b><small>Нейросеть на сервере, по твоей подписке</small></div><div class="sbtns"><label class="tg"><input type="checkbox" id="give-claude"><i></i></label></div></div>
+        <div class="srow" id="give-pctRow"><div class="stx"><b>Доля недельного лимита</b><small>Сколько от твоего лимита Claude можно потратить</small></div><div class="sbtns give-num"><input id="give-pct" inputmode="decimal" maxlength="4"><span>%</span></div></div>
+        <div class="srow"><div class="stx"><b>Место на диске сервера</b><small id="give-free"></small></div><div class="sbtns give-num"><input id="give-gb" inputmode="decimal" maxlength="5"><span>ГБ</span></div></div>
+        <div class="hubcode give-code hidden" id="give-out"><code id="give-code"></code><button class="btn ghost" id="give-copy">Копировать</button></div>
+        <small class="give-note" id="give-note"></small>
+      </div>
+      <div class="actions"><button class="btn primary" id="give-go">Создать код</button></div>
     </div>
   </div>
 
@@ -507,6 +531,11 @@
             <small id="set-updVer">…</small><small class="sstate" id="set-updState"></small></div>
           <div class="sbtns"><button class="btn primary hidden" id="set-updGo">Обновить</button><button class="ibtn" id="set-updFile" title="Обновить из файла (.vgupdate)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg></button><button class="ibtn" id="set-updCheck" title="Проверить обновления по сети"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18.5h10.5a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.6 9.1 4.75 4.75 0 0 0 7 18.5z"/><path d="M12 10.5v5.5M9.5 13.5 12 16l2.5-2.5"/></svg></button></div>
         </div>
+        <div class="srow" id="set-updAutoRow">
+          <div class="stx"><b>Автоматическое обновление</b>
+            <small>VG сам ставит новые версии. Если ты в нём работаешь, предупредит за 5 минут</small></div>
+          <label class="tg" title="Включить или выключить"><input type="checkbox" id="set-updAuto"><i></i></label>
+        </div>
         <div class="srow sdev hidden" id="set-dev">
           <div class="stx"><b>Устройства · приоритет</b>
             <small>«Авто» берёт первое свободное сверху; занято — идёт к следующему</small>
@@ -521,10 +550,10 @@
         <section class="sblock" data-tab="look">
         <div class="shead">Порядок и что по умолчанию</div>
         <div class="scard sorder">
-          <p class="sohint">Перетаскивай. Первый слева открывается по умолчанию, в таком же порядке — меню сверху.</p>
+          <p class="sohint">Перетаскивай. В таком же порядке — меню сверху. Первый ИИ открывается по умолчанию.</p>
           <div class="sogroup"><small>ИИ</small><div class="sorow" id="set-orderAi" data-g="ai"></div></div>
-          <div class="sogroup"><small>AD</small><div class="sorow" id="set-orderAd" data-g="ad"></div></div>
-          <div class="sogroup"><small>PH</small><div class="sorow" id="set-orderPh" data-g="ph"></div></div>
+          <div class="sogroup"><small>Аудио</small><div class="sorow" id="set-orderAd" data-g="ad"></div></div>
+          <div class="sogroup"><small>Фото</small><div class="sorow" id="set-orderPh" data-g="ph"></div></div>
         </div>
         <div class="shead">Вид</div>
         <div class="scard">
@@ -645,6 +674,24 @@
       </div>
     </div>
   </div>
+  <div class="modal hidden" id="fb-sheet">
+    <div class="sheet small fb">
+      <header>
+        <div class="fb-kind" id="fb-kind"><button type="button" data-k="bug" class="on">Ошибка</button><button type="button" data-k="idea">Идея</button></div>
+        <button class="close" id="fb-x" aria-label="Закрыть">×</button>
+      </header>
+      <div class="fb-body">
+        <textarea id="fb-text" rows="5" maxlength="20000"></textarea>
+        <div class="fb-files hidden" id="fb-files"></div>
+        <button type="button" class="fb-pick" id="fb-pick">Перетащи фото или видео, или выбери файлы</button>
+        <input id="fb-name" maxlength="60" placeholder="Как тебя зовут (можно не писать)" autocomplete="off">
+      </div>
+      <div class="actions">
+        <label class="tg fb-log" title="Вместе с сообщением уйдут версия VG и модель компьютера. Журнал: последние строки работы VG, без паролей, почты и имени пользователя"><input type="checkbox" id="fb-log" checked><i></i><span>Приложить журнал VG</span></label>
+        <button class="btn primary" id="fb-send" disabled>Отправить</button>
+      </div>
+    </div>
+  </div>
   <div class="setup" id="setup">
     <div class="su-win"><div class="su-stage" id="su-stage"></div><nav class="su-dots" id="su-dots"></nav></div>
   </div>
@@ -668,6 +715,10 @@
 <script src="/static/sp.js"></script>
 <script src="/static/intro.js"></script>
 <script src="/static/setup.js"></script>
+<script src="/static/player.js"></script>
+<script src="/static/fileview.js"></script>
+<script src="/static/disks.js"></script>
+<script src="/static/feedback.js"></script>
 <script>VG.boot();</script>
 </body>
 </html>

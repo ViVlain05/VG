@@ -83,7 +83,7 @@ def state() -> dict:
     return {"version": version(), "latest": latest.get("version"), "notes": latest.get("notes", ""),
             "available": bool(latest) and newer(latest.get("version", "0"), version()),
             "checked": s.get("checked"), "error": s.get("error", ""), "feed": bool(feed_url()), "dev": dev_copy(),
-            "busy": busy_reason(), **ST}
+            "busy": busy_reason(), "auto": auto_on(), "soon": soon(), **ST}
 
 
 def check() -> dict:
@@ -122,22 +122,85 @@ def busy_reason() -> str:
         if vd.busy():
             return "идёт загрузка видео"
         from . import cc
-        if any(c.get("status") == "running" for c in cc.load()["chats"]):
+        if any(c.get("status") == "running" and not c.get("app_busy") for c in cc.load()["chats"]):
             return "работает чат — обновлю, когда он закончит"
         from . import img
         if img.generating():
             return "идёт генерация картинки"
     except Exception:  # noqa: BLE001
         pass
+    import importlib
+    for name, why in (("tr", "идёт перевод"), ("vc", "идёт обработка голоса"), ("gm", "идёт расшифровка"), ("vs", "идёт перевод голоса"),
+                      ("ve", "идёт монтаж"), ("disks", "идёт копирование файлов"),
+                      ("disk_view", "идёт просмотр видео")):
+        try:
+            if importlib.import_module("." + name, __package__).busy():
+                return why
+        except Exception:  # noqa: BLE001
+            continue
     return ""
 
 
 AUTO_IDLE = 120          # an update waits until VG has been idle (no chats / jobs / downloads) this long
+# Dima, 2026-12-25: a switch in the settings; whoever is working in VG hears about the restart five minutes before it,
+# with nobody there it happens quietly.
+NOTICE = 300.0           # the warning before a restart
+PRESENT = 600.0          # touched VG within this long = somebody works here
+TYPING = 20.0            # time is up in the middle of a word: wait for a pause
+LATER = 3 * 3600.0       # «Позже»
+_person: dict = {"t": 0.0, "typing": 0.0}
+_plan: dict = {}         # {"at", "version"}: the restart the person was told about
+
+
+def auto_on() -> bool:
+    return bool((read_json(DIR / "settings.json", {}) or {}).get("auto", True))
+
+
+def _set(**kv) -> None:
+    DIR.mkdir(parents=True, exist_ok=True)
+    write_json(DIR / "settings.json", {**(read_json(DIR / "settings.json", {}) or {}), **kv})
+
+
+def soon() -> dict | None:
+    """The announced restart: {in: seconds, version}."""
+    return {"in": max(0, int(_plan["at"] - time.time())), "version": _plan["version"]} if _plan else None
+
+
+def alive(active: bool, typing: bool = False) -> None:
+    """The page: somebody touched VG just now / is typing."""
+    now = time.time()
+    if active:
+        _person["t"] = now
+    if typing:
+        _person["typing"] = now
+
+
+def _present(now: float) -> bool:
+    if now - _person["t"] < PRESENT:
+        return True
+    if sys.platform != "darwin":
+        return False
+    try:                 # the browser and Telegram panes are native: their clicks never reach the page
+        import AppKit
+        import Quartz
+        return bool(AppKit.NSApp and AppKit.NSApp.isActive()) and \
+            Quartz.CGEventSourceSecondsSinceLastEventType(0, 0xFFFFFFFF) < PRESENT
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _tell(version_: str) -> None:
+    try:
+        from . import ve_llm
+        ve_llm.notify("vg-update", f"Через 5 минут VG перезапустится и обновится до {version_}", force=True)
+    except Exception as e:  # noqa: BLE001
+        log("[update] notice:", e)
 
 
 def auto_step(now: float | None = None, idle: dict | None = None) -> str:
     """One tick of the auto-updater: check the feed every 6 h; when a newer signed version is there, install it
-    as soon as nothing has been running for AUTO_IDLE seconds. Returns what it did (for tests / the log)."""
+    as soon as nothing has been running for AUTO_IDLE seconds — quietly when nobody is at VG, else five minutes after a
+    warning. Switched off in the settings: only the check. Returns what it did (for tests / the log)."""
     now = now or time.time()
     idle = idle if idle is not None else _idle
     if not feed_url() or dev_copy():
@@ -149,16 +212,33 @@ def auto_step(now: float | None = None, idle: dict | None = None) -> str:
             return "check failed"
     st = state()
     if not st["available"]:
+        _plan.clear()
         return "latest"
+    if not auto_on():
+        _plan.clear()
+        return "manual"
     failed = read_json(STATE_F, {}).get("failed") or {}
     if failed.get("version") == st["latest"] and now - (failed.get("t") or 0) < CHECK_EVERY:
         return "failed"                   # don't re-download a failing update every minute; the button still works
     if busy_reason() or ST.get("state") in ("checking", "downloading", "installing", "restarting"):
         idle["since"] = 0
+        _plan.clear()                     # something started meanwhile: a new warning once it is over
         return "busy"
     idle["since"] = idle.get("since") or now
     if now - idle["since"] < AUTO_IDLE:
         return "waiting"
+    if not _plan:
+        if now < ((read_json(DIR / "settings.json", {}) or {}).get("later") or 0):
+            return "later"
+        if _present(now):
+            _plan.update(at=now + NOTICE, version=st["latest"])
+            _tell(st["latest"])
+            return "warned"
+    elif now < _plan["at"]:
+        return "countdown"
+    elif now - _person["typing"] < TYPING:
+        return "typing"
+    _plan.clear()
     ST.update(state="installing", msg="Обновляюсь…", pct=0)
     threading.Thread(target=_install, args=(_download,), name="vg-update", daemon=True).start()
     return "installing"
@@ -380,9 +460,9 @@ def start_auto() -> None:
         while True:
             try:
                 auto_step()
-            except Exception:  # noqa: BLE001
-                pass
-            time.sleep(60)
+            except Exception as e:  # noqa: BLE001
+                log("[update] auto:", e)
+            time.sleep(5 if _plan else 60)
     threading.Thread(target=run, name="vg-update-check", daemon=True).start()
 
 
@@ -390,6 +470,31 @@ def start_auto() -> None:
 @bp.get("/api/update")
 def api_state():
     return jsonify(ok=True, **state())
+
+
+@bp.post("/api/update/auto")
+def api_auto():
+    on = bool((request.get_json(silent=True) or {}).get("on"))
+    _set(auto=on, later=0)
+    if not on:
+        _plan.clear()
+    log("[update] auto", "on" if on else "off")
+    return jsonify(ok=True, **state())
+
+
+@bp.post("/api/update/later")
+def api_later():
+    _plan.clear()
+    _set(later=time.time() + LATER)
+    return jsonify(ok=True, soon=None)
+
+
+@bp.post("/api/update/alive")
+def api_alive():
+    """Every few seconds from the page: is somebody here; the answer says whether a restart is coming."""
+    b = request.get_json(silent=True) or {}
+    alive(bool(b.get("active")), bool(b.get("typing")))
+    return jsonify(ok=True, soon=soon(), state=ST.get("state") or "")
 
 
 @bp.post("/api/update/check")
@@ -405,6 +510,7 @@ def api_install():
     """From the feed (body {}) or from a dropped / picked file (body {"path": ...})."""
     if ST["state"] in ("checking", "downloading", "installing", "restarting"):
         return jsonify(ok=True, **state())
+    _plan.clear()
     path = (request.get_json(silent=True) or {}).get("path")
     if path:
         p = Path(path).expanduser()

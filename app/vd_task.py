@@ -277,6 +277,9 @@ def parse_task(text: str, duration: float | None = None) -> dict:
 URL_RE = re.compile(r"(?:https?://|www\.)[^\s<>\"'«»]+", re.I)
 RES = (4320, 2160, 1440, 1080, 720, 480, 360, 240, 144)
 _AUDIO = re.compile(r"(аудио\w*|звук\w*|музык\w*|mp3|m4a|audio)", re.I)
+_COVER = re.compile(r"\b(обложк\w*|превью\w*|превьюшк\w*|thumbnails?|preview)\b", re.I)
+_BOTH = re.compile(r"(обложк\w*|превью\w*)\s+(и|плюс|вместе\s+с)\s+(сам[оиы]\w*\s+)?(видео|видос\w*|ролик\w*)|"
+                   r"(видео|видос\w*|ролик\w*)\s+(и|плюс|с|вместе\s+с)\s+(обложк\w*|превью\w*)", re.I)
 _MAX = re.compile(r"(максимал\w*|наилучш\w*|лучш\w*|наивысш\w*|самом\s+высок\w*|самое\s+высокое|высш\w*\s+качеств\w*|\bmax\b|\bмакс\b)", re.I)
 _RESW = [(re.compile(r"\b(8\s*[кk])\b", re.I), 4320), (re.compile(r"\b(4\s*[кk]|uhd)\b", re.I), 2160),
          (re.compile(r"\b(2\s*[кk]|qhd)\b", re.I), 1440), (re.compile(r"\b(фулл\s*hd|full\s*hd|fhd|фулхд|фулл\s*эйч\s*ди)\b", re.I), 1080)]
@@ -305,6 +308,11 @@ def intent(text: str) -> dict:
     t = (text or "").replace("ё", "е")
     q = None
     rest = t
+    cover = bool(_COVER.search(t))                 # «скачать обложки» (Dima, 2026-12-25): the picture, not the video
+    video_too = bool(_BOTH.search(t))
+    if cover:
+        rest = re.sub(r"\b(?:вместе\s+)?(?:с|и|плюс)\s+(?=обложк|превью)", " ", rest, flags=re.I)      # «1080 с обложкой»: not seconds
+        rest = _COVER.sub(" ", rest)
     if _AUDIO.search(t):
         q = "audio"; rest = _AUDIO.sub(" ", rest)
     else:
@@ -320,10 +328,12 @@ def intent(text: str) -> dict:
         rest = _MAX.sub(" ", rest)
     every = bool(_ALL.search(t))
     rest = _ALL.sub(" ", rest)
-    if q is not None:
+    if q is not None or cover:
         rest = _QWORDS.sub(" ", rest)
+    if cover:
+        rest = re.sub(r"\b(и|с|от|к|для|плюс|вместе|сам[оиы]\w*|картинк\w*|фото)\b(?!\s*\d)", " ", rest, flags=re.I)
     rest = re.sub(r"\s+", " ", rest).strip(" ,.;")
-    return {"quality": q, "all": every, "rest": rest}
+    return {"quality": q, "all": every, "rest": rest, "cover": cover, "video": bool(q) or video_too or not cover}
 
 
 QLABEL = {"audio": "только звук", "max": "максимальное качество"}
@@ -363,15 +373,20 @@ def plan(text: str, duration: float | None = None, options: list[dict] | None = 
     """Full task: quality intent + optional trim.  -> {ok, quality, quality_label, all, trim|None, pick|None, error?}"""
     it = intent(text)
     trim = None
+    if it["cover"] and not it["video"]:
+        return {"ok": True, "cover": True, "video": False, "quality": None, "quality_label": "обложка", "all": it["all"],
+                "trim": None, "pick": None}
     if it["rest"]:
         r = parse(it["rest"], duration)
         if r.get("ok"):
             trim = r
-        elif it["quality"] is None:
+        elif it["quality"] is None and not it["cover"]:
             trim = llm_fallback(text, duration)
             if not trim:
-                return {"ok": False, "error": r.get("error") or "Не понял задачу", "quality": None, "all": it["all"]}
-    elif it["quality"] is None:
-        return {"ok": False, "error": "Не нашёл в задаче ни времени, ни качества", "quality": None, "all": it["all"]}
-    return {"ok": True, "quality": it["quality"], "quality_label": quality_label(it["quality"]), "all": it["all"],
+                e = r.get("error") or ""
+                return {"ok": False, "error": "Не понял задачу" if not e or e.startswith("Не нашёл") else e, "quality": None,
+                        "all": it["all"]}
+    elif it["quality"] is None and not it["cover"]:
+        return {"ok": False, "error": "Не понял задачу", "quality": None, "all": it["all"]}
+    return {"ok": True, "cover": it["cover"], "video": it["video"], "quality": it["quality"], "quality_label": quality_label(it["quality"]), "all": it["all"],
             "trim": trim, "pick": pick(options, it["quality"]) if options is not None else None}

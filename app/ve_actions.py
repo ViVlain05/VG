@@ -184,9 +184,26 @@ def natural_key(s: str):
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
 
 
+def _made_f() -> Path:
+    from .common import SUP
+    return SUP / "ve_made.json"
+
+
+def mark_made(out: Path, src: Path) -> None:
+    """Results lie next to their sources since 2026-12-25: remember them, so the next task on that FOLDER takes the
+    sources only (a file the user picks by hand is always taken)."""
+    from .common import read_json, write_json
+    d = read_json(_made_f(), {})
+    d = {k: v for k, v in list(d.items())[-3000:]}
+    d[str(out)] = str(src)
+    write_json(_made_f(), d)
+
+
 def expand_inputs(paths: list, depth: int = 3) -> list[Path]:
     """Files and folders -> media/image/blend files in natural order; skips hidden files and VE's own task folders."""
+    from .common import read_json
     out: list[Path] = []
+    made = read_json(_made_f(), {})
 
     def walk(d: Path, lvl: int):
         try:
@@ -199,7 +216,7 @@ def expand_inputs(paths: list, depth: int = 3) -> list[Path]:
             if x.is_dir():
                 if lvl < depth and not x.name.endswith((".app", ".prproj", ".fcpbundle", ".photoslibrary")):
                     walk(x, lvl + 1)
-            elif kind_of(x) != "other":
+            elif kind_of(x) != "other" and not (str(x) in made and Path(made[str(x)]).exists()):
                 out.append(x)
     for raw in paths:
         p = Path(os.path.expanduser(str(raw)))
@@ -248,6 +265,16 @@ def unique(p: Path) -> Path:
         if not q.exists():
             return q
     raise StepError("не нашёл свободное имя файла")
+
+
+def hide(p: Path) -> None:
+    """A dot hides the folder on a Mac; Windows needs the attribute."""
+    if IS_WIN:
+        try:
+            import ctypes
+            ctypes.windll.kernel32.SetFileAttributesW(str(p), 2)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def tc(sec: float) -> str:
@@ -1292,11 +1319,13 @@ def a_topaz_video(ctx: Ctx, files: list[Path], p: dict) -> list[Path]:
         vf, tag = topaz_filter(p, info)
         pl = topaz_plan(info, p)
         ext = ".mov" if codec.startswith("prores") else ".mp4"
-        out = ctx.out(f"{s.stem} ({tag}){ext}")
+        # «upscale_Город Сити.mov» (Dima, 2026-12-25), like Topaz itself; the model and size are in the task's log
+        up = not pl["w"] or pl["w"] > (info.get("width") or 0)
+        out = ctx.out(f"{'upscale' if up else 'slowmo' if pl['slowmo'] > 1 else 'enhance'}_{s.stem}{ext}")
         audio = [] if pl["slowmo"] > 1 else (["-map", "0:a?"] + (["-c:a", "pcm_s16le"] if ext == ".mov" else ["-c:a", "aac", "-b:a", "256k"]))
         cmd = [pr["path"], "-i", str(s), "-map", "0:v:0"] + audio[:2] + ["-vf", vf] + vcodec_args(codec, "high", ff=pr["path"]) + \
               audio[2:] + _faststart(out) + [str(out)]
-        ctx.say(f"Topaz {k + 1}/{len(srcs)}: {s.name} {pl['src']} → {pl['w']}x{pl['h']} · {pl['model']}"
+        ctx.say(f"Topaz {k + 1}/{len(srcs)}: {s.name} {pl['src']} → {pl['w']}x{pl['h']} · {tag}"
                 + (f" · {pl['fi']} slowmo {pl['slowmo']:g}" if pl["fi"] else ""))
         try:
             run_proc(ctx, cmd, info["duration"] * pl["slowmo"], f"Topaz {k + 1}/{len(srcs)}: {s.name}", k / len(srcs), 1 / len(srcs),

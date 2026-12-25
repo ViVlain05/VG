@@ -14,6 +14,7 @@ import json
 import os
 import sys
 import threading
+import time
 
 from .common import log
 
@@ -27,7 +28,7 @@ LEFT = -TOOLBAR / 2 - 8 - 48 - M           # 8 pt clear of the toolbar
 HOME = {"bar": (LEFT, 76 - M), "star": (LEFT, 12 - M)}               # left edge from the window's centre, bottom from its bottom
 _s: dict = {"ok": None, "open": False, "busy": False, "news": False, "h": 71 - 20 + 2 * M, "rect": None, "fake": None,
             "agent": {}, "shown": {"star": False, "bar": False}, "timer": None, "moved": 0, "hot": [], "left": None, "mouse": None, "mon": [],
-            "cap": False, "keybad": False}
+            "cap": False, "keybad": False, "drag": False, "dragc": None, "over": False, "hold": False, "dragt": 0.0}
 _p: dict = {}                              # "star" / "bar" -> {"panel", "view"}; plus the handler object (kept alive here)
 _cls: dict = {}
 
@@ -65,7 +66,8 @@ def _classes() -> dict:
     if _cls:
         return _cls
     import objc
-    from AppKit import NSApplication, NSObject, NSPanel
+    from AppKit import NSApplication, NSObject, NSPanel, NSPasteboard
+    from WebKit import WKWebView
 
     class VGFigmaPanel(NSPanel):
         def canBecomeKeyWindow(self):
@@ -76,9 +78,22 @@ def _classes() -> dict:
             if ev.modifierFlags() & (1 << 20):
                 k = str(ev.charactersIgnoringModifiers() or "").lower()
                 act = {"c": "copy:", "v": "paste:", "x": "cut:", "a": "selectAll:", "z": "undo:"}.get(k)
+                if k == "v" and _drop(_paths(NSPasteboard.generalPasteboard())):      # files copied in Finder
+                    return True
                 if act and self.firstResponder() is not None:
                     return bool(NSApplication.sharedApplication().sendAction_to_from_(act, None, self))
             return objc.super(VGFigmaPanel, self).performKeyEquivalent_(ev)
+
+    class VGFigmaView(WKWebView):
+        def performDragOperation_(self, info):
+            # the page would get the files without their paths and have to copy a whole video: take them here
+            got = _paths(info.draggingPasteboard())
+            if not got:
+                _held()
+                return objc.super(VGFigmaView, self).performDragOperation_(info)       # a picture from a browser: the page's drop event
+            objc.super(VGFigmaView, self).draggingExited_(info)
+            _held()
+            return _drop(got)
 
     class VGFigmaHost(NSObject):
         def userContentController_didReceiveScriptMessage_(self, _c, msg):
@@ -98,7 +113,7 @@ def _classes() -> dict:
         def off_(self, _s2):
             from . import figma
             threading.Thread(target=figma.quit_plugin, daemon=True).start()
-    _cls.update(panel=VGFigmaPanel, host=VGFigmaHost)
+    _cls.update(panel=VGFigmaPanel, host=VGFigmaHost, view=VGFigmaView)
     return _cls
 
 
@@ -113,7 +128,7 @@ def _build() -> None:
         cfg = WebKit.WKWebViewConfiguration.alloc().init()
         cfg.setWebsiteDataStore_(WebKit.WKWebsiteDataStore.nonPersistentDataStore())
         cfg.userContentController().addScriptMessageHandler_name_(host, "vg")
-        v = WebKit.WKWebView.alloc().initWithFrame_configuration_(AppKit.NSMakeRect(0, 0, w, h), cfg)
+        v = c["view"].alloc().initWithFrame_configuration_(AppKit.NSMakeRect(0, 0, w, h), cfg)
         v.setValue_forKey_(False, "drawsBackground")
         v.setAutoresizingMask_(18)                                      # follows the panel's size
         p = c["panel"].alloc().initWithContentRect_styleMask_backing_defer_(
@@ -144,6 +159,8 @@ def _mouse(e) -> None:
     if not _s["shown"]["bar"]:
         return
     _aim()
+    if e.type() == 1:
+        _s["hold"] = False
     if e.type() == 1:                                                   # a click in Figma: the menu closes, the chat folds
         _js("bar", "window.vg && vg.away()")
 
@@ -158,12 +175,13 @@ def _aim() -> None:
     """Is the pointer over something the page draws? Only then the bar's panel takes the mouse."""
     from AppKit import NSEvent
     p = _p["bar"]["panel"]
-    if _s["moved"] or (NSEvent.pressedMouseButtons() and not _s["mouse"]):       # in the middle of a drag
+    if _s["moved"] or (NSEvent.pressedMouseButtons() and not _s["mouse"] and not _s["drag"]):       # in the middle of a drag
         return
     m, f = _s["mouse"] or NSEvent.mouseLocation(), p.frame()
     mx, my = (m[0], m[1]) if _s["mouse"] else (m.x, m.y)
     x, y = mx - f.origin.x, f.origin.y + f.size.height - my
-    off = not any(a <= x <= a + w and b <= y <= b + h for a, b, w, h in _s["hot"])
+    g = 14 if _s["drag"] else 0                                          # easier to hit with a file in hand
+    off = not any(a - g <= x <= a + w + g and b - g <= y <= b + h + g for a, b, w, h in _s["hot"])
     if bool(p.ignoresMouseEvents()) != off:
         p.setIgnoresMouseEvents_(off)
 
@@ -179,16 +197,29 @@ def _figma_rect():
     """(x, y, w, h) of the front Figma window, in Cocoa coordinates; None = Figma is not in front."""
     if _s["fake"]:
         return _s["fake"]
-    from AppKit import NSScreen, NSWorkspace
+    from AppKit import NSEvent, NSScreen, NSWorkspace
     from Quartz import CGWindowListCopyWindowInfo
     a = NSWorkspace.sharedWorkspace().frontmostApplication()
-    if a is None or str(a.bundleIdentifier() or "") not in BUNDLES:
+    front = a is not None and str(a.bundleIdentifier() or "") in BUNDLES
+    if front:
+        pids, _s["hold"] = {a.processIdentifier()}, False
+    elif _s["drag"] or _s["hold"]:                                      # a file is on its way from Finder: Finder is in front
+        pids = {x.processIdentifier() for x in NSWorkspace.sharedWorkspace().runningApplications() if str(x.bundleIdentifier() or "") in BUNDLES}
+    else:
         return None
-    pid = a.processIdentifier()
     for w in CGWindowListCopyWindowInfo(1 | 16, 0) or []:               # on screen, front to back, no desktop
-        if w.get("kCGWindowOwnerPID") != pid or w.get("kCGWindowLayer") != 0:
+        if w.get("kCGWindowLayer") != 0:
             continue
         b = w["kCGWindowBounds"]
+        if not front and not _s["over"]:                                # the pointer has to come over Figma itself first
+            m, top = NSEvent.mouseLocation(), NSScreen.screens()[0].frame().size.height
+            if not (b["X"] <= m.x <= b["X"] + b["Width"] and b["Y"] <= top - m.y <= b["Y"] + b["Height"]):
+                continue
+            if w.get("kCGWindowOwnerPID") not in pids:
+                return None
+            _s["over"] = True
+        if w.get("kCGWindowOwnerPID") not in pids:
+            continue
         if b["Width"] < 600 or b["Height"] < 400:                       # Figma's own small windows
             continue
         top = NSScreen.screens()[0].frame().size.height
@@ -239,6 +270,8 @@ def _tick() -> None:
     a = figma.agent_now()
     if a is None and not figma.agents_alive():
         _timer(False)
+    if a is not None:
+        _drag()
     r = _figma_rect() if a is not None else None
     _keys(r is not None)
     if r is None:
@@ -256,6 +289,69 @@ def _tick() -> None:
             _aim()
     _show("star", True)
     _show("bar", _s["open"])
+    if _s["drag"] and not _s["open"] and not _s["fake"]:                # a file held over the star: the bar opens under it
+        from AppKit import NSEvent
+        m, f = NSEvent.mouseLocation(), _p["star"]["panel"].frame()
+        if 0 <= m.x - f.origin.x <= f.size.width and 0 <= m.y - f.origin.y <= f.size.height:
+            _open(True)
+
+
+# ------------------------------------------------------------------ files from Finder (figma_files.py)
+FILEY = ("public.file-url", "NSFilenamesPboardType", "public.png", "public.tiff", "public.jpeg", "public.html", "public.url",
+         "com.apple.pasteboard.promised-file-url", "Apple files promise pasteboard type")
+
+
+def _drag() -> None:
+    """Is something that could be a file being dragged on this Mac? Only the kinds on the drag pasteboard are looked at."""
+    from AppKit import NSEvent, NSPasteboard
+    down, pb = bool(NSEvent.pressedMouseButtons() & 1), NSPasteboard.pasteboardWithName_("Apple CFPasteboard drag")
+    n = pb.changeCount()
+    if _s["drag"] and not down and time.monotonic() - _s["dragt"] < 0.6:    # let go: the drop itself comes a moment later
+        return
+    if down:
+        _s["dragt"] = time.monotonic()
+    if not down or _s["dragc"] is None:
+        _s["dragc"], _s["drag"] = n, False
+        if not _s["hold"]:
+            _s["over"] = False
+    elif not _s["drag"] and n != _s["dragc"]:
+        _s["drag"] = any(str(t) in FILEY for t in pb.types() or [])
+
+
+def _paths(pb) -> list[str]:
+    from AppKit import NSURL
+    urls = pb.readObjectsForClasses_options_([NSURL], {"NSPasteboardURLReadingFileURLsOnlyKey": True}) or []
+    return [str(u.path()) for u in urls if u.isFileURL()]
+
+
+def _held() -> None:
+    """Dropped: Finder is still the active app, but the bar stays, ready for typing, until a click somewhere else."""
+    _s["hold"] = True
+    if not _s["fake"]:
+        _p["bar"]["panel"].makeKeyAndOrderFront_(None)
+        _p["bar"]["panel"].makeFirstResponder_(_p["bar"]["view"])
+
+
+def _drop(paths: list[str]) -> bool:
+    if not paths:
+        return False
+
+    def go():
+        from . import figma_files
+        ok, bad = [], []
+        for p in paths[:20]:
+            try:
+                ok.append(figma_files.add_path(p))
+            except (ValueError, OSError) as e:
+                bad.append(str(e) if isinstance(e, ValueError) else f"«{os.path.basename(p)}»: нет доступа к файлу")
+        if len(paths) > 20:
+            bad.append("За один раз — до 20 файлов")
+        if ok:
+            _on_main(_js, "bar", f"window.vg && vg.files({json.dumps(ok)})")
+        if bad:
+            _on_main(_js, "bar", f"window.vg && vg.nofile({json.dumps(chr(10).join(bad))})")
+    threading.Thread(target=go, daemon=True).start()
+    return True
 
 
 KEY = {"code": "KeyQ", "ctrl": True}         # hides and shows the bar with the chat; pref.key is the user's own, "" = none
@@ -400,6 +496,8 @@ def debug(cmd: dict) -> dict:
         if cmd.get("key"):
             from . import hotkey
             out["key"] = hotkey.test_fire()
+        if cmd.get("drop"):
+            _drop([str(p) for p in cmd["drop"]])
         if cmd.get("click"):
             _js("bar", "window.vg && vg.away()")
         from . import hotkey as hk

@@ -121,6 +121,54 @@ def test_auto():
     print("auto ok")
 
 
+def test_person():
+    """Somebody works in VG: a warning, five minutes, then the restart (not in the middle of a word). «Позже» and the switch."""
+    update.FEED_REPO = "test/feed"
+    update.write_json(update.STATE_F, {"latest": {"version": "1.4.5", "url": "x"}, "checked": time.time()})
+    update.busy_reason = lambda: ""
+    told, done, keep = [], [], (update._install, update._tell, update._present)
+    update._tell, update._install = told.append, lambda fn: done.append(1)
+    update._present = lambda now: now - update._person["t"] < update.PRESENT
+    now = time.time()
+    update._person.update(t=now, typing=0)
+    idle = {"since": now - 500}
+    assert update.auto_step(now, idle) == "warned" and told == ["1.4.5"] and 290 < update.soon()["in"] <= 300
+    assert update.auto_step(now + 100, idle) == "countdown" and len(told) == 1
+    update._person["typing"] = now + 299
+    assert update.auto_step(now + 301, idle) == "typing" and not done
+    assert update.auto_step(now + 330, idle) == "installing"
+    time.sleep(0.1)
+    assert done == [1] and update.soon() is None
+    update.ST.update(state="", msg="", pct=0)
+    # «Позже»
+    assert update.auto_step(now, idle) == "warned"
+    from flask import Flask
+    app = Flask("u")
+    app.register_blueprint(update.bp)
+    web = app.test_client()
+    assert web.post("/api/update/alive", json={"active": True}).get_json()["soon"]["version"] == "1.4.5"
+    web.post("/api/update/later", json={})
+    assert update.soon() is None and update.auto_step(now + 60, idle) == "later"
+    assert update.auto_step(now + update.LATER + 60, idle) == "installing"        # nobody there by then: quietly
+    update.ST.update(state="", msg="", pct=0)
+    # work started during the countdown: the warning starts over afterwards
+    update._set(later=0)
+    update._person["t"] = now
+    assert update.auto_step(now, idle) == "warned"
+    update.busy_reason = lambda: "идёт задача"
+    assert update.auto_step(now + 10, idle) == "busy" and update.soon() is None
+    update.busy_reason = lambda: ""
+    # the switch
+    idle["since"] = now - 500
+    assert web.post("/api/update/auto", json={"on": False}).get_json()["auto"] is False
+    assert update.auto_step(now, idle) == "manual" and update.state()["available"]
+    assert web.post("/api/update/auto", json={"on": True}).get_json()["auto"] is True
+    update._install, update._tell, update._present = keep
+    update._person.update(t=0, typing=0)
+    update.FEED_REPO = ""
+    print("person ok")
+
+
 def test_windows():
     """VG.exe: feed override, app_min, a failing feed update isn't retried every minute, and the restart starts
     VG.exe itself (not as python) with --vg-wait-pid, a reset PyInstaller env, hidden + detached."""
@@ -212,6 +260,7 @@ if __name__ == "__main__":
     test_package()
     test_api()
     test_auto()
+    test_person()
     test_windows()
     test_ui()
     print("all ok")

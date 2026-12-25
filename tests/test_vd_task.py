@@ -136,7 +136,19 @@ def test_intent_pick_split():
     p = vd_task.plan("из всех первые 30 секунд", 300, OPTS)
     assert p["ok"] and p["quality"] is None and p["pick"] is None and (p["trim"]["start"], p["trim"]["end"]) == (0, 30)
     p = vd_task.plan("скачай всё", 300, OPTS)
-    assert not p["ok"]
+    assert not p["ok"] and p["error"] == "Не понял задачу"
+    # covers (Dima, 2026-12-25): «скачать обложки» used to answer «Не нашёл в задаче времени»
+    for t in ("скачать обложки", "скачай обложку", "скачай мне обложки этих видео", "из всех только превью", "Обложка", "сохрани превьюшки"):
+        p = vd_task.plan(t, 300, OPTS)
+        assert p["ok"] and p["cover"] and not p["video"] and p["pick"] is None and p["trim"] is None, (t, p)
+    for t in ("скачай обложку и видео в 1080", "видео 1080 с обложкой"):
+        p = vd_task.plan(t, 300, OPTS)
+        assert p["ok"] and p["cover"] and p["video"] and p["pick"]["key"] == "v720" and p["trim"] is None, (t, p)
+    p = vd_task.plan("скачай видео и обложку", 300, OPTS)
+    assert p["ok"] and p["cover"] and p["video"] and p["quality"] is None, p
+    p = vd_task.plan("обложку и видео, первые 30 секунд", 300, OPTS)
+    assert p["ok"] and p["cover"] and p["trim"]["end"] == 30, p
+    assert not vd_task.plan("из всех 1080", 300, OPTS)["cover"]
     print("intent/pick/split ok")
 
 

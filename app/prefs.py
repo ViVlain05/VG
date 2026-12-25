@@ -17,12 +17,13 @@ from .common import BIN, HOME, IS_WIN, ROOT, SUP, SYS_PATH, exe, has_nvidia, log
 
 bp = Blueprint("prefs", __name__)
 
-MODES = ["tg", "web", "sp", "cc", "img", "vd", "ve", "vc", "gm", "vs", "tr"]
-DEFAULT_ON = {m: m != "vc" for m in MODES}          # Voice Cleaner is hidden until the user turns it on
+MODES = ["tg", "web", "sp", "dk", "cc", "img", "vd", "ve", "vc", "gm", "vs", "tr"]
+DEFAULT_ON = {m: m not in ("vc", "tg", "web") for m in MODES}   # Voice Cleaner is hidden until the user turns it on
 META = {
     "tg": {"name": "TG", "title": "Telegram внутри VG — перетаскивай картинки на доску", "group": "tools"},
     "web": {"name": "WEB", "title": "Браузер внутри VG — искать и перетаскивать на доску", "group": "tools"},
     "sp": {"name": "SP", "title": "Доска — идеи, контент-план, материалы (как Miro)", "group": "tools"},
+    "dk": {"name": "DISK", "title": "Диски: сервер, Яндекс, Google", "group": "tools"},
     "cc": {"name": "CC / LAI", "title": "Claude Code и локальная модель на Mac", "group": "ai"},
     "img": {"name": "IMG", "title": "Картинки FLUX на этом Mac", "group": "ai"},
     "vd": {"name": "VD", "title": "Загрузка видео", "group": "tools"},
@@ -89,6 +90,8 @@ def load() -> dict:
     acc = s.get("accent")
     eng = _engines_from(s.get("engines"))
     modes = _modes_from(s.get("modes"))
+    if not s.get("bar2"):                    # 2026-12-25: Telegram and the browser open beside the board, not in the top bar
+        modes["tg"] = modes["web"] = False
     if not any(eng.values()):
         modes["cc"] = False
         if not any(modes.values()):          # nothing at all would be left — keep CC with Claude Code
@@ -193,6 +196,7 @@ def save(modes: dict) -> dict:
     PREFS_F.parent.mkdir(parents=True, exist_ok=True)
     cur = read_json(PREFS_F, {}) or {}
     cur["modes"] = modes
+    cur["bar2"] = True
     if modes.get("cc") and not any(_engines_from(cur.get("engines")).values()):
         cur["engines"] = {**_engines_from(cur.get("engines")), "claude": True}
     write_json(PREFS_F, cur)

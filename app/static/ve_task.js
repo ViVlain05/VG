@@ -218,7 +218,7 @@ function body(t) {
   const steps = t.plan.map((s, i) => stepHtml(t, s, i, editable)).join("") ||
     (t.state === "planning" ? `<div class="tempty">${esc(t.msg || "Составляю план…")}</div>` : `<div class="tempty">План пустой — добавь шаг ниже или перепланируй</div>`);
   const add = editable ? `<div class="tadd"><select data-a="add"><option value="">＋ Добавить шаг…</option>${catalog.map(c => `<option value="${c.id}"${c.available ? "" : " disabled"}>${esc(c.label)}${c.available ? "" : " — нет программы"}</option>`).join("")}</select></div>` : "";
-  const out = `<div class="tout"><span>Куда:</span><b class="vpath link" data-a="openout" title="${esc(t.out_dir)}">${esc(short(t.out_dir))}</b>${editable ? `<button class="btn ghost" data-a="pickout">Выбрать…</button>` : ""}</div>`;
+  const out = `<div class="tout"><span>${t.beside ? "Рядом с исходником:" : "Куда:"}</span><b class="vpath link" data-a="openout" title="${esc(t.out_dir)}">${esc(short(t.out_dir))}</b>${editable ? `<button class="btn ghost" data-a="pickout">Выбрать…</button>` : ""}</div>`;
   const br = brains || {};
   const opts = ["router", "rules", "claude", "codex", "local", "local_load"].filter(k => br[k]).map(k => `<option value="${k}"${br[k].ready ? "" : " disabled"}>${esc(br[k].label)}${br[k].ready ? "" : " — нет"}</option>`).join("");
   let btns = "";
@@ -226,7 +226,7 @@ function body(t) {
   else if (t.state === "error") btns = `<button class="btn primary" data-a="retry">Продолжить</button><button class="btn" data-a="restart">Начать заново</button>`;
   else if (t.state === "running") btns = `<button class="btn" data-a="cancel">Остановить</button>`;
   else if (t.state === "waiting_render") btns = `<button class="btn primary" data-a="allow_render">Всё равно запустить</button><button class="btn" data-a="cancel">Остановить</button>`;
-  else if (t.state === "done") btns = `<button class="btn primary" data-a="open">Открыть папку</button><button class="btn" data-a="restart">Сделать ещё раз</button>`;
+  else if (t.state === "done") btns = `<button class="btn primary" data-a="open">${t.beside ? "Показать файл" : "Открыть папку"}</button><button class="btn" data-a="restart">Сделать ещё раз</button>`;
   const rs = [...(t.results || [])].sort((a, b) => (/\.(jpe?g|png|txt|srt|json|xml)$/i.test(a) ? 1 : 0) - (/\.(jpe?g|png|txt|srt|json|xml)$/i.test(b) ? 1 : 0));
   t = { ...t, results: rs };
   const res = (t.results || []).length ? `<div class="tres">${t.results.slice(0, 12).map(p => `<button data-a="reveal" data-p="${esc(p)}" title="${esc(p)}">${I.file}<span>${esc(mid(base(p)))}</span></button>`).join("")}${t.results.length > 12 ? `<span class="tinv">ещё ${t.results.length - 12}</span>` : ""}</div>` : "";
@@ -258,8 +258,8 @@ function upsBody(t) {
   if (t.state === "ready" || t.state === "cancelled") btns = `<button class="btn primary" data-a="ups_scene">Настроить</button><button class="btn" data-a="run">Запустить</button>`;
   else if (t.state === "running" || t.state === "waiting_render") btns = `<button class="btn" data-a="cancel">Остановить</button>`;
   else if (t.state === "error") btns = `<button class="btn primary" data-a="retry">Продолжить</button><button class="btn" data-a="ups_again">Сделать ещё раз</button>`;
-  else if (t.state === "done") btns = `<button class="btn primary" data-a="open">Открыть папку</button><button class="btn" data-a="ups_again">Сделать ещё раз</button>`;
-  return `<div class="ups-list">${list}</div>${err}<div class="ups-to">Куда: <b class="link" data-a="openout" title="${esc(t.out_dir)}">${esc(short(t.out_dir))}</b></div><div class="vacts">${btns}</div>`;
+  else if (t.state === "done") btns = `<button class="btn primary" data-a="open">${t.beside ? "Показать файл" : "Открыть папку"}</button><button class="btn" data-a="ups_again">Сделать ещё раз</button>`;
+  return `<div class="ups-list">${list}</div>${err}<div class="ups-to">${t.beside ? "Рядом с исходником" : "Куда"}: <b class="link" data-a="openout" title="${esc(t.out_dir)}">${esc(short(t.out_dir))}</b></div><div class="vacts">${btns}</div>`;
 }
 const UT = (k, v, label, cur) => `<button type="button" class="ups-tile${String(cur ?? "") === String(v) ? " on" : ""}" data-k="${k}" data-v="${esc(v)}">${label}</button>`;
 function openScene(t) {
@@ -591,7 +591,7 @@ async function onClick(id, e) {
   }
   if (a === "pickout") {
     const w = window.pywebview?.api; if (!w) { toast("Выбор папки работает в приложении"); return; }
-    const p = await w.pick_folder(t.out_dir.replace(/\/[^/]+$/, "")); if (p) post(id, "update", { out_dir: p });
+    const p = await w.pick_folder(t.beside ? t.out_dir : t.out_dir.replace(/[\\/][^\\/]+$/, "")); if (p) post(id, "update", { out_dir: p });
     return;
   }
   if (a === "openout") return post(id, "open");

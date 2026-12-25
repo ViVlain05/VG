@@ -28,7 +28,7 @@
   };
   const engine = () => ENGINES[localStorage.getItem("vg.web.engine")] ? localStorage.getItem("vg.web.engine") : "";
   const recent = () => { try { return JSON.parse(localStorage.getItem("vg.web.recent") || "[]"); } catch { return []; } };
-  const BLOCK = "body.sp-resizing, #drawer.open, .submenu.open, .modal:not(.hidden), .setup.open, .dlpop:not(.hidden), .cc-menu:not(.hidden), .sheet.open, .pv-menu, .dv.open";
+  const BLOCK = "body.sp-resizing, #drawer.open, .submenu.open, .modal:not(.hidden), .setup.open, .dlpop:not(.hidden), .cc-menu:not(.hidden), .sheet.open, .pv-menu, .dv.open, .fv";
 
   /* ---------- browser tabs (kept across starts) ---------- */
   const T = {
@@ -58,8 +58,17 @@
         ${opts.split ? `<button class="pv-b" data-a="close" title="Закрыть панель">${ICON.close}</button>` : ""}
         <i class="pv-prog"></i>
       </div>
+      <div class="pv-ask hidden"><i></i><span></span><button data-ok="0">Не буду</button><button class="go" data-ok="1">Готово</button></div>
       <div class="pv-slot"><div class="pv-home hidden"></div><div class="pv-na hidden">Telegram и браузер работают в приложении VG на Mac</div><div class="pv-wait">Загружаю…</div></div>`;
-    const f = { el, split: !!opts.split, name: opts.name, slot: el.querySelector(".pv-slot"), bar: el.querySelector(".pv-bar"),
+    if (opts.cc) {
+      el.classList.add("beside");
+      el.querySelector(".pv-seg").classList.add("hidden");
+      el.querySelector('[data-a="full"]').classList.add("hidden");
+      const m = document.createElement("span"); m.className = "pv-cl hidden"; m.textContent = "Claude работает";
+      el.querySelector(".pv-title").after(m);
+    }
+    el.querySelectorAll(".pv-ask button").forEach(b => b.onclick = () => { const id = asking?.id; asking = null; askPaint(); if (id) VG.api("/cc/api/web/answer", { id, ok: b.dataset.ok === "1" }).catch(() => {}); });
+    const f = { el, split: !!opts.split, cc: !!opts.cc, name: opts.name, slot: el.querySelector(".pv-slot"), bar: el.querySelector(".pv-bar"),
       input: el.querySelector(".pv-addr input"), title: el.querySelector(".pv-title"), prog: el.querySelector(".pv-prog"),
       home: el.querySelector(".pv-home"), strip: el.querySelector(".pv-strip") };
     el.querySelector(".pv-addr").onsubmit = (e) => { e.preventDefault(); go(f, f.input.value); f.input.blur(); };
@@ -93,6 +102,7 @@
     const web = f.name === "web";
     f.el.classList.toggle("is-web", web);
     f.el.classList.toggle("is-tg", !web);
+    f.el.querySelector('[data-a="full"]')?.classList.toggle("hidden", f.cc || !VG.prefs.on(f.name));      // no tab of its own: nothing to open
     f.el.querySelectorAll(".pv-seg button").forEach(b => b.classList.toggle("on", b.dataset.p === f.name));
     if (!web) f.title.textContent = "Telegram";
     else { tabsHtml(f); if (document.activeElement !== f.input) f.input.value = T.cur().url || ""; }
@@ -101,6 +111,7 @@
     f.el.querySelector(".pv-wait").classList.toggle("hidden", na || needsHome(f));
     f.home.classList.toggle("hidden", na || !needsHome(f));
     if (needsHome(f)) renderHome(f);
+    askPaint();
   }
 
   /* a sync loop while a pane is up: follows the slot (layout changes, the split divider, window resizes) */
@@ -219,7 +230,7 @@
   function act(f, a, e) {
     if (a === "split") { localStorage.setItem("vg.split", f.name); VG.switchMode("sp"); VG.panes.splitOpen(f.name); return; }
     if (a === "full") { const n = f.name; VG.panes.splitClose(); VG.switchMode(n); return; }
-    if (a === "close") { VG.panes.splitClose(); return; }
+    if (a === "close") { if (f.cc) VG.panes.ccClose(true); else VG.panes.splitClose(); return; }
     if (a === "newtab") { newTab(); return; }
     if (a === "alltabs") { if (menu) closeMenu(); else tabMenu(f, e.currentTarget); return; }
     if (a === "home") { const t = T.cur(); t.url = ""; t.title = "Новая вкладка"; T.save(); paint(f); return; }
@@ -326,20 +337,87 @@
     },
   };
   // the divider
-  const div = document.getElementById("sp-div");
-  div.addEventListener("pointerdown", (e) => {
+  const divider = (div, box, key, apply) => div.addEventListener("pointerdown", (e) => {
     e.preventDefault();
     div.setPointerCapture(e.pointerId);
     document.body.classList.add("sp-resizing");
-    const box = view().getBoundingClientRect();
+    const b = box().getBoundingClientRect();
     const mv = (ev) => {
-      const w = Math.min(75, Math.max(25, (box.right - ev.clientX) / box.width * 100));
-      localStorage.setItem("vg.splitW", w.toFixed(1));
-      applyW();
+      const w = Math.min(75, Math.max(25, (b.right - ev.clientX) / b.width * 100));
+      localStorage.setItem(key, w.toFixed(1));
+      apply();
     };
     const up = () => { div.removeEventListener("pointermove", mv); div.removeEventListener("pointerup", up); document.body.classList.remove("sp-resizing"); };
     div.addEventListener("pointermove", mv);
     div.addEventListener("pointerup", up);
   });
+  divider(document.getElementById("sp-div"), view, "vg.splitW", applyW);
+
+  /* ---------- the browser beside a chat (Dima, 2026-12-25): the person and Claude work in the same tabs ----------
+     Claude's side is app/web_hands.py: it asks this page for tabs and tells it when to show the panel. */
+  const ccView = () => document.getElementById("view-cc"), ccBox = document.getElementById("cc-web");
+  let ccF = null, ccOn = false, asking = null, atWork = "";
+  const want = {};                             // chat -> 1 = Claude opened the browser there, 0 = the person closed it
+  const ccW = () => ccView().style.setProperty("--cw", Math.min(75, Math.max(25, parseFloat(localStorage.getItem("vg.ccW")) || 54)) + "%");
+  divider(document.getElementById("cc-webdiv"), ccView, "vg.ccW", ccW);
+  function askPaint() {
+    document.querySelectorAll(".pv-ask").forEach(b => { b.classList.toggle("hidden", !asking); if (asking) b.querySelector("span").textContent = asking.text; });
+    if (ccF) ccF.el.querySelector(".pv-cl").classList.toggle("hidden", !atWork || !!asking);
+    ccF?.el.classList.toggle("claude", !!atWork);
+  }
+  const chatNow = () => VG.modes.cc?.current?.() || "";
+  Object.assign(VG.panes, {
+    ccOpen() {
+      if (!api()?.pane_show) { VG.toast("Браузер работает в приложении VG на Mac"); return; }
+      ccOn = true;
+      if (!ccF) ccF = frame(document.getElementById("cc-pv"), { name: "web", split: true, cc: true });
+      ccBox.classList.remove("hidden"); ccView().classList.add("web-on"); ccW();
+      document.getElementById("cc-globe")?.classList.add("on");
+      if (VG.mode === "cc" && cur !== ccF) open(ccF, 0);
+    },
+    ccClose(byHand) {
+      ccOn = false;
+      if (byHand && chatNow()) want[chatNow()] = 0;
+      if (cur && cur === ccF) close();
+      ccBox.classList.add("hidden"); ccView().classList.remove("web-on");
+      document.getElementById("cc-globe")?.classList.remove("on");
+    },
+    ccToggle() { if (ccOn) this.ccClose(true); else { if (chatNow()) want[chatNow()] = 1; this.ccOpen(); } },
+    onCc(visible) { if (!visible) { if (cur && cur === ccF) close(); } else if (ccOn) open(ccF, 650); else if (want[chatNow()]) this.ccOpen(); },
+    ccChat(id) {                               // another chat is on screen: its browser comes, another chat's one goes
+      if (id && want[id]) this.ccOpen();
+      else if (ccOn && Object.entries(want).some(([k, v]) => v && k !== id)) this.ccClose(false);
+    },
+    claude: {
+      list: () => T.list.map(t => ({ name: "web:" + t.id, url: t.url, title: t.title, on: !!cur && cur.name === "web" && t.id === T.active })),
+      tab(name) {
+        const t = T.list.find(x => "web:" + x.id === name) || T.cur();
+        if (t.url) created.add("web:" + t.id);
+        return { name: "web:" + t.id, url: t.url, title: t.title };
+      },
+      open({ url, tab, fresh, chat }) {
+        let t = fresh ? null : T.list.find(x => "web:" + x.id === tab);
+        if (!t && !T.cur().url) t = T.cur();
+        if (!t) { t = { id: "t" + Date.now().toString(36), url: "", title: "" }; T.list.push(t); }
+        t.url = url; t.title = url.replace(/^https?:\/\/(www\.)?/, "").split("/")[0]; T.save();
+        created.add("web:" + t.id);
+        return { name: "web:" + t.id };
+      },
+      show(name, chat, force) {
+        atWork = chat;
+        const id = name.slice(4), here = VG.mode === "cc" && (!chatNow() || chatNow() === chat);
+        if (force || want[chat] === undefined) want[chat] = 1;
+        if (!want[chat]) return askPaint();     // the person closed the panel: Claude goes on without it
+        if (here || !cur || cur.name !== "web") { if (T.active !== id && T.list.some(t => t.id === id)) { T.active = id; T.save(); if (cur?.name === "web") paint(cur); } }
+        if (here) this_.ccOpen(); else if (force) VG.toast("Claude открыл браузер в своём чате");
+        askPaint();
+      },
+      ask(a) { asking = a; this.show(a.tab, a.chat, true); askPaint(); },
+      asked(id) { if (asking?.id === id) { asking = null; askPaint(); } },
+      done(chat) { if (atWork === chat) atWork = ""; if (asking?.chat === chat) asking = null; askPaint(); },
+    },
+  });
+  const this_ = VG.panes;
+  document.getElementById("cc-globe").onclick = () => VG.panes.ccToggle();
   document.addEventListener("visibilitychange", () => { if (cur && !raf) raf = requestAnimationFrame(tick); });
 })();

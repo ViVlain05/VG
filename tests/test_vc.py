@@ -147,12 +147,12 @@ def test_render_wait_then_run():
     vc.RENDER_BUSY = lambda: None
     assert all(i["status"] == "done" for i in s["items"]), [(i["name"], i["status"], i.get("error")) for i in s["items"]]
     assert s["overall"]["pct"] == 1.0 and s["overall"]["n_done"] == 3
-    out_dir = SRC / ("VG VC " + time.strftime("%Y-%m-%d"))
-    outs = sorted(p.name for p in out_dir.iterdir())
+    out_dir = SRC
+    outs = sorted(p.name for p in out_dir.iterdir() if "_clean" in p.name)
     assert outs == ["cam_clean.mp4", "cam_clean.wav", "ep1_clean.wav", "ep2_clean.wav"], outs
     assert not list(out_dir.glob(".*part"))
     # the sources are untouched
-    assert {p.name: md5(p) for p in SRC.iterdir() if p.is_file()} == SUMS
+    assert {p.name: md5(p) for p in SRC.iterdir() if p.is_file() and "_clean" not in p.name} == SUMS
     # video: picture copied, sound replaced
     pr = json.loads(subprocess.run([FF.replace("ffmpeg", "ffprobe"), "-v", "error", "-show_streams", "-of", "json", str(out_dir / "cam_clean.mp4")],
                                    capture_output=True, text=True).stdout)
@@ -173,11 +173,11 @@ def test_rerun_never_overwrites():
     r = C.post("/vc/api/run", json={}).get_json()
     assert r["running"], r
     s = wait(lambda s: not s["running"], t=30)
-    out_dir = SRC / ("VG VC " + time.strftime("%Y-%m-%d"))
+    out_dir = SRC
     assert (out_dir / "ep1_clean (2).wav").exists()
     assert json.loads(LOG.read_text().splitlines()[-1])["params"]["noise"] == 80     # custom sliders used
     C.post("/vc/api/settings", json={"preset": "podcast"})
-    assert {p.name: md5(p) for p in SRC.iterdir() if p.is_file()} == SUMS
+    assert {p.name: md5(p) for p in SRC.iterdir() if p.is_file() and "_clean" not in p.name} == SUMS
     assert ids
 
 
@@ -278,7 +278,7 @@ def test_wiring():
     srv = (ROOT / "app" / "server.py").read_text()
     assert "vc=vc.busy()" in srv and "vc.shutdown()" in srv and 'url_prefix="/vc"' in srv
     js = (ROOT / "app" / "static" / "app.js").read_text()
-    assert '"vc"' in js and 'TOOLS = ["vd", "ve", "tr", "vc", "gm", "vs"]' in js
+    assert '"vc"' in js and '"gm", "vc", "vs"' in js
     assert "vc.release_for_heavy" in (ROOT / "app" / "local_llm.py").read_text()
     assert "vc.release_for_heavy" in (ROOT / "app" / "img.py").read_text()
     html = (ROOT / "app" / "static" / "index.html").read_text()

@@ -1,12 +1,13 @@
 """HIV-7 v28 VE «Задача»: rule planner, routing, the action library on real tiny media (ffmpeg), sync, guard on free-form
 shell, render wait, LLM planner with fake brains, never touching sources.  Run:  python tests/test_ve_task.py"""
-import json, os, subprocess, sys, tempfile, time
+import json, os, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_local as T  # noqa: E402  (isolated HOME, VM/VPN forbidden)
 from app import server, ve, ve_actions as A, ve_plan as PL, ve_task as VT  # noqa: E402
 
 A.OPEN_DRY = True
+VT.AUTO_START = False
 VT.WAIT_POLL = 0.1
 RB = {"v": None}
 VT.RENDER_BUSY = lambda: RB["v"]
@@ -203,13 +204,14 @@ def test_task_flow_and_edit():
     r = C.post("/ve/api/submit", json={"text": "вырежи с 0:01 до 0:09, убери паузы и сожми", "inputs": [str(W)]}).get_json()
     t = r["task"]
     assert [s["action"] for s in t["plan"]] == ["cut", "remove_silence", "compress"], t["plan"]
-    assert t["state"] == "ready" and t["out_dir"].startswith(str(W.parent) + "/VG ")       # next to the folder, not inside
+    assert t["state"] == "ready" and t["beside"] and t["out_dir"] == str(W)       # a few finished files: among the sources
     # edit: drop compress, change the cut, add frames
     plan = t["plan"][:2]
     plan[0]["params"]["ranges"] = [["0:00", "0:10"]]
     plan.append({"action": "frames", "params": {"every": "4"}})
     u = C.post(f"/ve/api/task/{t['id']}/update", json={"plan": plan}).get_json()
     assert [s["action"] for s in u["task"]["plan"]] == ["cut", "remove_silence", "frames"]
+    assert not u["task"]["beside"] and u["task"]["out_dir"].startswith(str(W.parent) + "/VG ")      # dozens of frames: a folder
     assert C.post(f"/ve/api/task/{t['id']}/run", json={}).get_json()["ok"]
     x = wait_task(t["id"])
     assert x["state"] == "done", x
@@ -348,7 +350,84 @@ def test_catalog_and_restart():
     print("catalog + restart ok")
 
 
+def test_slim_card_words_autostart_delete():
+    # «в папку для себя» -> the project, «первые 20 минут» -> download first_min
+    assert VT.project_name("Скачай в папку для себя https://disk.yandex.ru/d/x") == "Для себя"
+    assert VT.project_name("скачай в папку Клиент Иванов и синхронизируй") == "Клиент Иванов"
+    assert VT.project_name("Только скачай и синхронизируй") == ""
+    assert VT.first_minutes("скачай только первые 20 минут") == 20 and VT.first_minutes("первый час") == 60
+    assert VT.first_minutes("первые полчаса") == 30 and VT.first_minutes("скачай всё") == 0
+    t = VT.new_task("скачай только первые 20 минут в папку Для себя https://www.youtube.com/watch?v=x", [])
+    VT.make_plan(t, "rules")
+    assert t.d["project"] == "Для себя" and t.d["out_dir"].endswith("Для себя")
+    assert next(s for s in t.d["plan"] if s["action"] == "download")["params"]["first_min"] == 20
+    assert t.d["state"] == "ready"                       # tests: AUTO_START off
+    # auto start: a plain plan runs by itself
+    VT.AUTO_START = True
+    try:
+        r = C.post("/ve/api/submit", json={"text": "извлеки звук", "inputs": [str(CAM2)]}).get_json()["task"]
+        x = wait_task(r["id"])
+        assert x["state"] == "done", x
+    finally:
+        VT.AUTO_START = False
+    # × «удалить с исходниками»: the folder the task made goes, the inputs stay
+    out = Path(x["results"][0])
+    assert out.exists() and out.parent == W and CAM2.exists()
+    assert C.post(f"/ve/api/task/{r['id']}/delete", json={"files": True}).get_json()["ok"]
+    assert not out.exists() and CAM2.exists() and CAM.exists()
+    assert all(y["id"] != r["id"] for y in C.get("/ve/api/tasks").get_json()["tasks"])
+    print("slim card ok")
+
+
+def test_beside_the_source():
+    """2026-12-25: the result lies next to its source, no folder, no leftovers; the next run on the folder skips it."""
+    d1, d2 = W / "день 1", W / "день 2"
+    d1.mkdir(); d2.mkdir()
+    a, b = d1 / "Город Сити.mp4", d2 / "Парк.mp4"
+    shutil.copy2(CAM, a); shutil.copy2(CAM2, b)
+
+    def run(text, inputs):
+        t = C.post("/ve/api/submit", json={"text": text, "inputs": [str(x) for x in inputs]}).get_json()["task"]
+        assert t["beside"], t
+        C.post(f"/ve/api/task/{t['id']}/run", json={})
+        x = wait_task(t["id"])
+        assert x["state"] == "done", x
+        return x
+    x = run("вырежи с 0:01 до 0:03 и сожми", [a, b])                 # two steps: only the last result stays
+    assert sorted(Path(p).parent.name for p in x["results"]) == ["день 1", "день 2"], x["results"]
+    assert len(list(d1.iterdir())) == 2 and len(list(d2.iterdir())) == 2, (list(d1.iterdir()), list(d2.iterdir()))
+    assert all(Path(p).exists() for s in x["plan"] for p in s["outputs"]), x["plan"]
+    x = run("извлеки звук в wav", [d1])                                 # a folder: its sources only, not our own «(сжато)»
+    assert [Path(p).name for p in x["results"]] == ["Город Сити.wav"] and x["out_dir"] == str(d1), x["results"]
+    x = run("извлеки звук в wav", [a])                                  # never overwrites
+    assert [Path(p).name for p in x["results"]] == ["Город Сити (2).wav"]
+    C.post(f"/ve/api/task/{x['id']}/delete", json={"files": True})
+    assert a.exists() and (d1 / "Город Сити.wav").exists() and not (d1 / "Город Сити (2).wav").exists()
+    # Topaz: «upscale_<name>», with a fake Topaz (plain ffmpeg)
+    pr, flt = A.programs, A.topaz_filter
+    A.programs = lambda: {**pr(), "topaz_video": {"found": True, "path": FF, "app": str(W), "label": "Topaz"}}
+    A.topaz_filter = lambda p, info=None: ("scale=640:480", "Topaz")
+    env, A.topaz_env = A.topaz_env, lambda pr: {}
+    try:
+        got = A.a_topaz_video(A.Ctx(outdir=Path(T.HOME) / "tz"), [a], {"res": "x2", "codec": "h264"})
+        assert got[0].name == "upscale_Город Сити.mp4", got
+        got = A.a_topaz_video(A.Ctx(outdir=Path(T.HOME) / "tz"), [a], {"res": "как есть", "slowmo": "2", "codec": "h264"})
+        assert got[0].name == "slowmo_Город Сити.mp4", got
+    finally:
+        A.programs, A.topaz_filter, A.topaz_env = pr, flt, env
+    # a folder chosen by hand or named in the text wins
+    t = C.post("/ve/api/submit", json={"text": "извлеки звук", "inputs": [str(a)]}).get_json()["task"]
+    u = C.post(f"/ve/api/task/{t['id']}/update", json={"out_dir": str(Path(T.HOME) / "мимо")}).get_json()["task"]
+    assert not u["beside"] and u["out_dir"].endswith("мимо")
+    C.post(f"/ve/api/task/{t['id']}/run", json={})
+    x = wait_task(t["id"])
+    assert Path(x["results"][0]).parts[-3] == "мимо", x["results"]
+    shutil.rmtree(d1); shutil.rmtree(d2)
+    print("beside ok")
+
+
 if __name__ == "__main__":
+    test_beside_the_source()
     test_rules()
     test_library_direct()
     test_task_flow_and_edit()
@@ -358,4 +437,5 @@ if __name__ == "__main__":
     test_router()
     test_catalog_and_restart()
     test_sync_action()
+    test_slim_card_words_autostart_delete()
     print("all ok")
