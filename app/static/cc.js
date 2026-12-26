@@ -170,7 +170,7 @@ function renderArchive(box) {
 function chatRow(c, d) {
   const row = document.createElement("div");
   row.className = "cc-row ch" + (c.id === cur ? " on" : "");
-  row.style.setProperty("--d", Math.max(0, d)); if (d < 0) row.style.paddingLeft = "12px";
+  row.style.setProperty("--d", Math.max(0, d)); if (d < 0) { row.style.paddingLeft = "12px"; row.classList.add("loose"); }
   if (edit?.kind === "chat" && edit.id === c.id) {
     return editRow(Math.max(0, d), "Название чата", (v) => renameChat(c, v), c.title, "ch");
   }
@@ -774,6 +774,13 @@ function mediaCard(f, key) {
   };
   return el;
 }
+/* a link to a file in an answer: VG's own viewer, nothing is started */
+document.addEventListener("click", async (e) => {
+  const a = e.target.closest?.("a.md-f"); if (!a) return;
+  e.preventDefault();
+  const r = await api(`/api/file?chat=${encodeURIComponent(cur || "")}&path=${encodeURIComponent(a.dataset.f)}`).catch(x => ({ ok: false, error: x.message }));
+  if (r.ok) VG.fview.open({ d: "local", p: r.p, name: r.name, size: r.size }); else toast(r.error || "Не получилось открыть");
+});
 let convFor = null;
 /* replies, quotes, edits (Dima, 2026-12-07): any chat, any AI. reply = {id, role, text, quote?} waits above the input;
    editing = the id of the user's message being rewritten in place. */

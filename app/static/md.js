@@ -2,20 +2,27 @@
    Safety: the whole text is HTML-escaped FIRST; only our own tags are added afterwards, and links are limited to
    http(s)/mailto. Streaming-friendly: an unclosed ``` fence renders the rest as code, so partial text never breaks.
    Supports: # headings, **bold** __bold__, *italic* _italic_, ~~strike~~, `code`, ``` fenced code ``` (+ copy button),
-   - / * / + and 1. lists (nested by indent), > quotes, | tables |, ---, [links](https://…) and bare URLs. */
+   - / * / + and 1. lists (nested by indent), > quotes, | tables |, ---, [links](https://…), bare URLs and
+   [files](folder/name.md): a.md-f, opened by the page in VG's own viewer (cc.js). */
 (() => {
 const esc = (s) => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 function inline(s) {                       // s is already escaped
   const keep = [];
   const stash = (html) => `\u0000${keep.push(html) - 1}\u0000`;
+  const back = (t) => t.replace(/\u0000(\d+)\u0000/g, (_, i) => keep[+i]);      // also `code` inside a link's text
   s = s.replace(/`([^`\n]+)`/g, (_, c) => stash(`<code>${c}</code>`));
-  s = s.replace(/\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:)[^\s)]+)\)/g, (_, t, u) => stash(`<a href="${u}" class="md-a" target="_blank" rel="noopener noreferrer">${t}</a>`));
+  s = s.replace(/\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:)[^\s)]+)\)/g, (_, t, u) => stash(`<a href="${u}" class="md-a" target="_blank" rel="noopener noreferrer">${back(t)}</a>`));
+  s = s.replace(/\[([^\]\n]+)\]\(((?:[^()\n]|\([^()\n]*\))+)\)/g, (all, t, u) => {      // a file on this computer (2026-12-26: it stayed raw text)
+    const f = u.trim().replace(/^&lt;(.*)&gt;$/, "$1");
+    if (/^(?!file:)[a-z][a-z0-9+.-]+:/i.test(f) || !/\.[\p{L}\p{N}]{1,8}(?:[:#][\w:-]*)?$/u.test(f) || f.includes("\u0000")) return all;
+    return stash(`<a href="#" class="md-f" data-f="${f}" title="${f}">${back(t)}</a>`);
+  });
   s = s.replace(/(^|[\s(])((?:https?:\/\/)[^\s<)]+[^\s<).,;:!?'"])/g, (_, p, u) => p + stash(`<a href="${u}" class="md-a" target="_blank" rel="noopener noreferrer">${u}</a>`));
   s = s.replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, "<strong>$1</strong>").replace(/__(?=\S)([\s\S]*?\S)__/g, "<strong>$1</strong>");
-  s = s.replace(/(^|[^*\w])\*(?=\S)([^*\n]*?\S)\*(?!\*)/g, "$1<em>$2</em>").replace(/(^|[^_\w])_(?=\S)([^_\n]*?\S)_(?![_\w])/g, "$1<em>$2</em>");
+  s = s.replace(/(^|[^*\w])\*(?=\S)([^*\n]*?\S)\*(?!\*)/g, "$1<em>$2</em>").replace(/(^|[^_\p{L}\p{N}])_(?=\S)([^_\n]*?\S)_(?![_\p{L}\p{N}])/gu, "$1<em>$2</em>");
   s = s.replace(/~~(?=\S)([^~\n]*?\S)~~/g, "<del>$1</del>");
-  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => keep[+i]);
+  return back(s);
 }
 
 const cells = (row) => row.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());

@@ -762,6 +762,7 @@ body:is(.mode-cc, .mode-img) .cc-panel ::selection, body:is(.mode-cc, .mode-img)
 .cc-row.ch { color:#9d9d9d; padding-left:calc(30px + var(--d, 0) * 16px); }
 .cc-row.ch.on { background:#1b1b1b; color:var(--fg); }
 .cc-row.ch.on::before { content:""; position:absolute; left:calc(17px + var(--d, 0) * 16px); width:5px; height:5px; border-radius:50%; background:var(--cc); }
+.cc-row.ch.loose.on::before { left:4px; }      /* a chat outside projects: its name starts at 12px, the dot stood on the first letter */
 .cc-row .acts { display:flex; gap:1px; opacity:0; transition:opacity .12s; }
 .cc-row:hover .acts { opacity:1; }
 .cc-row .acts button { width:24px; height:24px; border-radius:7px; display:grid; place-items:center; color:#7a7a7a; }
@@ -2364,7 +2365,7 @@ body.vd-merged #vd-search { display:none !important; }
 .cc-opts > .cc-sigpop { position:absolute; left:auto; top:auto; right:0; bottom:calc(100% + 10px); width:min(300px, 100%); text-align:left; }
 .cc-opts > .cc-sigpop .tipbox { right:-6px; }
 /* ---------- SP — the board (tldraw; its own UI is in static/board/board.css) ---------- */
-#view-sp .sp-root { position:absolute; inset:2px 10px 10px; border-radius:16px; overflow:hidden; background:#f2f2f2;
+#view-sp .sp-root { position:absolute; inset:2px 10px 10px; border-radius:16px; overflow:hidden; background:var(--sp-bg, #f2f2f2);
   box-shadow:0 0 0 1px #1e1e1e; }
 #view-sp .sp-root > .vgb { border-radius:inherit; }
 .sp-err { position:absolute; inset:0; display:grid; place-items:center; color:#8d8d8d; }

@@ -25,6 +25,16 @@
       requestAnimationFrame(() => window.dispatchEvent(new Event("resize")));
   }
   new MutationObserver(zoomFix).observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
+  /* The board's theme before the board itself is here (2026-12-26: a dark board flashed white while it loaded). The colours are
+     those of board/src/theme.js; tldraw keeps its scheme in its own key, which VG's window wipes on every start. */
+  const PAPER = { light: "#f2f2f2", dark: "#161618", black: "#0a0a0a" };
+  function paper() {
+    const t = localStorage.getItem("vg.board.theme") || (localStorage.getItem("vg.board.dark") === "1" ? "dark" : "light");
+    root().style.setProperty("--sp-bg", PAPER[t] || PAPER.light);
+    const K = "TLDRAW_USER_DATA_v3";
+    if (!mod && !localStorage.getItem(K)) localStorage.setItem(K, JSON.stringify({ version: 14,
+      user: { id: "vg-" + Math.random().toString(36).slice(2), locale: "ru", colorScheme: t === "light" ? "light" : "dark", isWrapMode: true } }));
+  }
   function load() {
     if (mod || loading) return loading;
     if (!document.getElementById("sp-css")) {
@@ -43,7 +53,7 @@
     if (c) c.classList.toggle("hidden", sp);
   };
   VG.modes.sp = {
-    onShow() { spOn = true; zoomFix(); if (mod) mod.onShow(); else load(); VG.panes?.onSp(true); },
+    onShow() { spOn = true; paper(); zoomFix(); if (mod) mod.onShow(); else load(); VG.panes?.onSp(true); },
     onHide() { spOn = false; zoomFix(); mod?.onHide(); head(false); VG.panes?.onSp(false); },
     onDrop(paths) {
       if (mod) mod.addPaths(paths);

@@ -2177,6 +2177,44 @@ def api_media_open():
     return jsonify(ok=True, path=str(p))
 
 
+def linked_file(raw: str, cwd: str | None) -> Path | None:
+    """[text](file) in an answer -> the file: absolute or from the chat's folder, %20, «:12» / «#L12» after the name."""
+    from urllib.parse import unquote
+    from . import cc_mirror, media
+    s = str(raw or "").strip()
+    if s.lower().startswith("file://"):
+        s = re.sub(r"^/(?=[A-Za-z]:)", "", s[7:])
+    cut = re.sub(r"(?::\d+(?:[:-]\d+)?|#[\w-]*)$", "", s)
+    for x in dict.fromkeys((s, unquote(s), cut, unquote(cut))):
+        if not x:
+            continue
+        if not (is_win(x) or x.startswith(("/", "~", "\\\\"))):
+            if not cwd:
+                continue
+            x = f"{cwd}\\{x}" if is_win(cwd) or cwd.startswith("\\\\") else os.path.join(os.path.expanduser(cwd), x)
+        if not IS_WIN:
+            x = cc_mirror.mac_path(x)
+            if is_win(x):                      # the virtual machine's own disk: out of the Mac's reach
+                continue
+        p = media.safe_path(x)
+        if p:
+            return p
+    return None
+
+
+@bp.get("/api/file")
+def api_file():
+    """What the viewer (fileview.js) needs to show a file linked in an answer. Only looks it up, never starts it."""
+    from .disks import Local
+    c = _chat(load(), request.args.get("chat")) or {}
+    raw, cwd = request.args.get("path") or "", c.get("cwd")
+    p = linked_file(raw, cwd)
+    if not p:
+        vm = not IS_WIN and (is_win(raw) or is_win(cwd) and not raw.startswith(("/", "~", "\\\\")))
+        return jsonify(ok=False, error="Файл лежит на диске виртуалки, с Мака его не видно" if vm else "Файл не найден")
+    return jsonify(ok=True, p=Local.virt(p), name=p.name, size=p.stat().st_size)
+
+
 def copy_image(p: Path) -> None:
     """The picture itself into the clipboard (paste into Telegram, Figma, Photoshop…), not its path."""
     if IS_WIN:
