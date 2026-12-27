@@ -176,7 +176,7 @@ async function click(e) {
   const b = e.target.closest("[data-a]"); if (!b) { if (!e.target.closest(".fv-pop")) pop(); return; } const a = b.dataset.a, f = st.f;
   if (b.closest(".vp")) return;
   if (a === "close") close(); else if (a === "back") back(); else if (a === "in") zoom(st.z * 1.25); else if (a === "out") zoom(st.z / 1.25); else if (a === "prev") step(-1); else if (a === "next") step(1);
-  else if (a === "get") { const r = await api("/download", { d: f.d, paths: [f.p] }); toast(r.ok ? "Скачиваю в «Загрузки»" : r.error); VG.modes.dk?.poll?.(); }
+  else if (a === "get") { const dir = await VG.dkWhere(); if (dir === null) return; const r = await api("/download", { d: f.d, paths: [f.p], dir }); toast(r.ok ? `Скачиваю в «${VG.dkFolder(dir)}»` : r.error); VG.modes.dk?.poll?.(); }
   else if (a === "app") { if (f.d !== "local") toast("Открываю…"); const r = await api("/open", { d: f.d, p: f.p }); if (!r.ok) toast(r.error); }
   else if (a === "unpack") { b.disabled = true; b.textContent = "Распаковываю…"; const r = await api("/unpack", { d: f.d, p: f.p }).catch(() => ({})); if (!r.ok) { b.disabled = false; b.textContent = "Распаковать"; return toast(r.error || "Не получилось распаковать"); } toast(r.job ? "Распаковал, загружаю папку на диск" : "Готово: папка рядом с архивом"); close(); VG.modes.dk?.poll?.(); VG.modes.dk?.reload?.(); }
   else if (a === "share") share(b);

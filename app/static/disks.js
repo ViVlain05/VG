@@ -1,4 +1,4 @@
-/* «Диски» (DISK): the server, Yandex Disk, this computer, later Google — like Finder: folders as icons or a list, pinned folders on
+/* «Диски» (DISK): the server, Yandex Disk, this computer, Google Drive — like Finder: folders as icons or a list, pinned folders on
    the left, one or two windows side by side (Dima, 2026-12-25). Drag a file onto a tab: that disk opens under the cursor, drop it into
    any folder. Same disk = move, another disk = copy. A double click looks at the file (fileview.js). app/disks.py does the work. */
 (() => {
@@ -16,6 +16,8 @@ const IC = {
   list: S('<path d="M8.500 6.500H20M8.500 12H20M8.500 17.500H20M4.500 6.500h.01M4.500 12h.01M4.500 17.500h.01"/>'), sort: S('<path d="M7 5v14M4 16l3 3 3-3M13 7h7M13 12h5M13 17h3"/>'), find: S('<circle cx="11" cy="11" r="6"/><path d="M15.500 15.500L20 20"/>'),
   back: S('<path d="M14.500 6l-6 6 6 6"/>'), fwd: S('<path d="M9.500 6l6 6-6 6"/>'), again: S('<path d="M19 12a7 7 0 1 1-2-5l2 2"/><path d="M19 4v5h-5"/>'), down: S('<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>'),
   pen: S('<path d="M5 19l1-4L16 5l3 3L9 18z"/>'), del: S('<path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/>'), pin: S('<path d="M9 4h6l-1 6 3.500 3.500h-11L10 10z"/><path d="M12 13.500V20"/>'), link: S('<path d="M10 14a4 4 0 0 0 5.700 0l3-3A4 4 0 0 0 13 5.300l-1 1M14 10a4 4 0 0 0-5.700 0l-3 3A4 4 0 0 0 11 18.700l1-1"/>'),
+  gmy: S('<path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/>'), gshared: S('<circle cx="9" cy="9" r="3.200"/><path d="M3 19a6 6 0 0 1 12 0M16 6.200a3 3 0 0 1 0 5.600M18 14.500a5.500 5.500 0 0 1 3 4.500"/>'), gteam: S('<rect x="4" y="9" width="16" height="10" rx="2"/><path d="M8 9V6h8v3M12 13v2"/>'),
+  grecent: S('<circle cx="12" cy="12" r="8"/><path d="M12 7.500V12l3 2"/>'), gstar: S('<path d="M12 4.500l2.300 4.700 5.200.8-3.800 3.700.9 5.100L12 16.300l-4.600 2.500.9-5.100L4.500 10l5.200-.8z"/>'), groom: S('<path d="M5 19V11M12 19V5M19 19v-5"/>'),
   x: S('<path d="M7 7l10 10M17 7L7 17"/>'), undo: S('<path d="M8 5L4 9l4 4"/><path d="M4 9h9.500a5 5 0 0 1 0 10H9"/>'),
 };
 const FOLD = `<svg class="dk-fold" viewBox="0 0 100 84"><path class="b" d="M2 13a9 9 0 0 1 9-9h20c4 0 6.500 1.200 9 3.600l3.200 3c2 1.900 3.800 2.600 6.500 2.600H89a9 9 0 0 1 9 9v26H2z"/><path class="f" d="M2 29a9 9 0 0 1 9-9h78a9 9 0 0 1 9 9v42a9 9 0 0 1-9 9H11a9 9 0 0 1-9-9z"/><path class="h" d="M11 20.700h78"/><path class="l" d="M2 69.500h96M2 73.500h96"/></svg>`;
@@ -28,17 +30,20 @@ const when = (t) => t ? new Date(t * 1000).toLocaleDateString("ru-RU", { day: "n
 /* «569 ГБ из 1 ТБ»: no small numbers here, the exact ones are in the disk's settings */
 const room = (b) => b >= 1e12 ? String(Math.round(b / 1e12 * 2) / 2 || 1).replace(".", ",") + " ТБ" : b >= 1e9 ? Math.round(b / 1e9) + " ГБ" : fmtSize(b) || "0 ГБ";
 const exact = (b) => (b / 1e9).toLocaleString("ru-RU", { maximumFractionDigits: 1 }) + " ГБ";
-let disks = [], home = "/", win = false, panes = [], split = !!ls("split"), side = ls("side") !== false, pins = ls("pins"), active = 0, jobs = [], timer = 0, built = false, drag = null, menu = null, links = null;
+let disks = [], home = "/", win = false, panes = [], split = !!ls("split"), side = ls("side") !== false, pins = ls("pins"), active = 0, jobs = [], timer = 0, gwait = 0, built = false, drag = null, menu = null, links = null;
 const D = (id) => disks.find(d => d.id === id) || {};
 const KNOWN = { Downloads: "Загрузки", Desktop: "Рабочий стол", Documents: "Документы", Movies: "Фильмы", Videos: "Видео", Pictures: "Изображения", Music: "Музыка", Applications: "Программы", Users: "Пользователи", Volumes: "Диски", Public: "Общие" };
 const label = (d, p, n = last(p)) => d === "local" ? (p === home ? "Домашняя папка" : KNOWN[n] && (parent(p) === home || parent(p) === "/") ? KNOWN[n] : n) : n;
 
+const start = (d) => d === "local" ? home : d === "google" ? "/Мой диск" : "/";
+/* Google's own places, as in its left column */
+const GO = [["Мой диск", "gmy"], ["Доступные мне", "gshared"], ["Общие диски", "gteam"], ["По ссылке", "link"], ["Недавние", "grecent"], ["Помеченные", "gstar"], ["Хранилище", "groom"]];
 function Pane(i) {
   const p = { i, d: ls("d" + i) || (i ? "yandex" : "server"), at: ls("at" + i) || {}, view: ls("view" + i) || "grid", sort: ls("sort" + i) || "name", all: [], items: [], q_: "", sp: null, sel: new Set(), last: null, seq: 0, back: [], fwd: [], el: document.createElement("div") };
   p.el.className = "dk-pane"; p.el.dataset.i = i;
   p.el.innerHTML = `<div class="dk-tabs"></div><div class="dk-bar"></div><div class="dk-list" tabindex="0"></div><button class="dk-foot"></button>`;
   p.q = (c) => p.el.querySelector(c);
-  p.path = () => p.at[p.d] || (p.d === "local" ? home : "/");
+  p.path = () => p.at[p.d] || start(p.d);
   return p;
 }
 const chosen = (p) => p.items.filter(x => p.sel.has(x.name));
@@ -67,13 +72,13 @@ function bar(p) {
 }
 function order(p) {
   const q = p.q_.trim().toLowerCase(), by = { name: () => 0, date: (a, b) => b.mtime - a.mtime, size: (a, b) => b.size - a.size, kind: (a, b) => ext(a.name).localeCompare(ext(b.name)) }[p.sort];
-  p.items = p.all.filter(x => !q || x.name.toLowerCase().includes(q)); if (p.sp !== "trash") p.items.sort((a, b) => (b.dir - a.dir) || by(a, b) || 0);
+  p.items = p.all.filter(x => !q || x.name.toLowerCase().includes(q)); if (p.sp !== "trash" && !p.keep) p.items.sort((a, b) => (b.dir - a.dir) || by(a, b) || 0);
 }
 function rows(p) {
   const L = p.q(".dk-list"), top = L.scrollTop; order(p); L.classList.toggle("grid", p.view === "grid" && !p.sp);
   const im = (x, w) => pic(x) && !p.sp ? `<img loading="lazy" decoding="async" alt="" src="/api/disks/pic?d=${p.d}&p=${encodeURIComponent(join(p.path(), x.name))}&w=${w}&t=${Math.round(x.mtime)}">` : "";
   L.innerHTML = p.sp === "links" ? (p.all.length ? p.all.map((x, k) => `<div class="dk-row" data-k="${k}"><i class="dk-ic">${PAPER(x.name)}</i><span class="n" title="${esc(x.p)}">${esc(x.name)}${x.gone ? " · файла больше нет" : ""}</span><span class="s">${x.new ? `<em>${x.new}</em>` : ""}${x.notes ? "комм.: " + x.notes : ""}</span><span class="t"><button data-lk="copy" title="Скопировать ссылку">${IC.link}</button><button data-lk="close" title="Закрыть доступ">${IC.x}</button></span></div>`).join("") : `<div class="dk-empty">Открой видео и нажми «Ссылка клиенту»</div>`)
-    : p.items.length ? p.items.map((x, k) => `<div class="dk-row${p.sel.has(x.id || x.name) ? " on" : ""}" data-k="${k}"><i class="dk-ic">${icon(x)}${im(x, p.view === "grid" ? 256 : 96)}</i><span class="n" title="${esc(x.name)}"><span>${esc(p.sp ? x.name : label(p.d, join(p.path(), x.name)))}</span></span><span class="s">${x.dir && !x.size ? "" : fmtSize(x.size)}</span><span class="t">${p.sp ? (x.left == null ? "" : x.left > 0 ? "ещё " + x.left + " дн." : "сегодня") : when(x.mtime)}</span></div>`).join("")
+    : p.items.length ? p.items.map((x, k) => `<div class="dk-row${p.sel.has(x.id || x.name) ? " on" : ""}" data-k="${k}"><i class="dk-ic">${icon(x)}${im(x, p.view === "grid" ? 256 : 96)}</i><span class="n" title="${esc(x.name + (x.who ? "\nОткрыл доступ: " + x.who : ""))}"><span>${esc(p.sp ? x.name : label(p.d, join(p.path(), x.name)))}</span></span><span class="s">${(x.dir || x.doc) && !x.size ? "" : fmtSize(x.size)}</span><span class="t">${p.sp ? (x.left == null ? "" : x.left > 0 ? "ещё " + x.left + " дн." : "сегодня") : when(x.mtime)}</span></div>`).join("")
     : `<div class="dk-empty">${p.sp === "trash" ? "Корзина пуста" : p.q_ ? "Ничего не нашлось" : "Пусто. Перетащи сюда файлы"}</div>`;
   L.querySelectorAll("img").forEach(i => { i.onload = () => i.parentElement.classList.add("pic"); i.onerror = () => i.remove(); if (i.complete && i.naturalWidth) i.onload(); });
   L.scrollTop = top;
@@ -83,6 +88,8 @@ function paintSel(p) { p.q(".dk-list").querySelectorAll(".dk-row").forEach(r => 
 function gate(p) {
   const d = D(p.d), L = p.q(".dk-list"); p.all = p.items = []; p.sel.clear(); p.sp = null; bar(p); p.q(".dk-foot").textContent = ""; L.classList.remove("grid");
   L.innerHTML = p.d === "server" ? `<div class="dk-gate">${IC.server}<b>Место на сервере</b><p>Введи код, который дал владелец сервера</p><button class="btn primary" data-a="pair">Ввести код</button></div>`
+    : p.d === "google" && d.can ? (p.login ? `<div class="dk-gate">${IC.google}<b>Войди в браузере</b><p>Страница Google уже открыта. Когда закончишь, диск появится здесь сам</p><button class="btn ghost" data-a="glogin">Открыть страницу ещё раз</button></div>`
+      : `<div class="dk-gate">${IC.google}<b>Google Диск</b><p>Вход идёт на странице Google. Доступ хранится только на этом компьютере</p><button class="btn primary" data-a="glogin">Войти</button></div>`)
     : p.d === "google" || !d.can ? `<div class="dk-gate">${IC[p.d]}<b>${p.d === "google" ? "Google Диск" : "Яндекс Диск"}</b><p>Скоро появится</p></div>`
     : p.login ? `<div class="dk-gate">${IC.yandex}<b>Вставь код с Яндекса</b><p>Он на странице, которая открылась в браузере</p><input class="dk-code" autocomplete="off" spellcheck="false" placeholder="Код"><button class="btn primary" data-a="code">Подключить</button><button class="btn ghost" data-a="login">Открыть страницу ещё раз</button></div>`
     : `<div class="dk-gate">${IC.yandex}<b>Яндекс Диск</b><p>Вход идёт на странице Яндекса. Доступ хранится только на этом компьютере</p><button class="btn primary" data-a="login">Войти</button></div>`;
@@ -103,13 +110,13 @@ async function load(p, quiet) {
     p.q(".dk-list").innerHTML = `<div class="dk-empty">${esc(r.error)}<button class="btn ghost" data-a="again">Ещё раз</button></div>`; return;
   }
   if (quiet && p.q(".dk-row input")) return;                              // a name is being typed
-  const same = quiet && JSON.stringify(r.items) === JSON.stringify(p.raw); p.raw = r.items; p.days = r.days; p.fixed = r.fixed;
+  const same = quiet && JSON.stringify(r.items) === JSON.stringify(p.raw); p.raw = r.items; p.keep = r.keep; p.days = r.days; p.fixed = r.fixed;
   p.all = sp === "links" ? r.items.map(x => ({ ...x, name: last(x.p) })) : r.items.slice(); p.sel = new Set([...p.sel].filter(n => p.all.some(x => idOf(x) === n)));
   if (!same) { rows(p); bar(p); }
   if (!sp) { ls("at" + p.i, p.at); ls("d" + p.i, p.d); }
   if (sp === "links") return p.q(".dk-foot").textContent = "";
   const s = await api("/space", { d }).catch(() => null);
-  if (seq === p.seq && s?.ok) { p.space = s; p.q(".dk-foot").innerHTML = `<div class="dk-sp"><i style="width:${Math.min(100, s.used / (s.quota || 1) * 100)}%"></i></div><span>${room(s.used)} из ${room(s.quota)}</span>`; }
+  if (seq === p.seq && s?.ok) { p.space = s; p.q(".dk-foot").innerHTML = `<div class="dk-sp"><i style="width:${Math.min(100, s.used / (s.quota || 1) * 100)}%"></i></div><span>${room(s.used)}${s.endless ? "" : " из " + room(s.quota)}</span>`; }
 }
 const spot = (p) => ({ d: p.d, at: p.path(), sp: p.sp });
 function jump(p, to) { p.d = to.d; if (to.at) p.at[to.d] = to.at; p.sp = to.sp || null; p.sel.clear(); p.login = false; load(p); }
@@ -123,7 +130,9 @@ function layout() { root.classList.toggle("two", split); root.classList.toggle("
 /* ---------- pinned folders ---------- */
 function drawSide() {
   const p = panes[active], a = root.querySelector(".dk-side"); if (!a || !p) return;
-  a.innerHTML = `<div class="dk-sh">Закреплённые</div><div class="dk-pins">${(pins || []).map((x, k) => `<button class="dk-pin${!p.sp && p.d === x.d && p.path() === x.p ? " on" : ""}" data-k="${k}" title="${esc(NAME[x.d] + " · " + x.p)}">${FOLD}<span>${esc(label(x.d, x.p) || NAME[x.d])}</span><u data-unpin title="Открепить">${IC.x}</u></button>`).join("")}<div class="dk-ph">Перетащи папку сюда</div></div>
+  const g = p.d === "google" && D("google").on;
+  a.innerHTML = (g ? `<div class="dk-sh">Google Диск</div><div class="dk-g">${GO.map(([n, i]) => `<button class="dk-pin${!p.sp && (p.path() + "/").startsWith("/" + n + "/") ? " on" : ""}" data-g="/${n}">${IC[i]}<span>${n}</span></button>`).join("")}<button class="dk-pin" data-glink>${IC.plus}<span>Открыть ссылку</span></button><button class="dk-pin" data-gpc>${IC.local}<span>Мой компьютер</span></button></div>` : "")
+    + `<div class="dk-sh">Закреплённые</div><div class="dk-pins">${(pins || []).map((x, k) => `<button class="dk-pin${!p.sp && p.d === x.d && p.path() === x.p ? " on" : ""}" data-k="${k}" title="${esc(NAME[x.d] + " · " + x.p)}">${FOLD}<span>${esc(label(x.d, x.p) || NAME[x.d])}</span><u data-unpin title="Открепить">${IC.x}</u></button>`).join("")}<div class="dk-ph">Перетащи папку сюда</div></div>
     <div class="dk-sb"><button class="dk-pin${p.sp === "trash" ? " on" : ""}" data-go="trash">${IC.del}<span>Корзина</span></button>${D("server").on ? `<button class="dk-pin${p.sp === "links" ? " on" : ""}" data-go="links">${IC.link}<span>Ссылки клиентам</span>${links ? `<em>${links}</em>` : ""}</button>` : ""}</div>`;
 }
 const savePins = () => { ls("pins", pins); drawSide(); };
@@ -170,6 +179,14 @@ async function put(from, names, src, d, at) {                       // dropped: 
   if (r.job) poll(); else refresh(from);
 }
 
+/* where to download: the system's folder window, opened at the folder of the last time. null = the person changed their mind */
+VG.dkWhere = async () => {
+  const pick = window.pywebview?.api?.pick_folder, dl = (win ? home.replace(/^\//, "") : home) + "/Downloads";
+  if (!pick) return dl;
+  const dir = await pick(ls("saveTo") || dl).catch(() => null); if (dir) ls("saveTo", dir);
+  return dir || null;
+};
+const where = VG.dkFolder = (dir) => { const n = last(dir.replace(/\\/g, "/")); return KNOWN[n] || n || dir; };
 /* ---------- actions ---------- */
 async function act(p, a, b) {
   const s = p.items.filter(x => p.sel.has(idOf(x))), paths = s.map(x => join(p.path(), x.name));
@@ -187,6 +204,16 @@ async function act(p, a, b) {
     if (!r.ok) return toast(r.error);
     await state(); toast("Яндекс Диск подключён"); return shown().forEach(x => x.d === "yandex" ? load(x) : tabs(x));
   }
+  if (a === "glogin") {
+    const r = await api("/google/login", {}); if (!r.ok) return toast(r.error); p.login = true; gate(p);
+    clearInterval(gwait); return gwait = setInterval(async () => {
+      const w = await api("/google/wait", {}).catch(() => null); if (!w || w.wait) return; clearInterval(gwait);
+      if (!w.on || w.error) { p.login = false; if (p.d === "google") gate(p); return toast(w.error || "Вход не закончен, попробуй ещё раз"); }
+      await state(); toast("Google Диск подключён"); shown().forEach(x => x.d === "google" ? load(x) : tabs(x));
+    }, 1200);
+  }
+  if (a === "glogout") { if (confirm("Выйти из Google Диска на этом компьютере?")) { await api("/google/logout", {}); await state(); panes.forEach(x => delete x.at.google); shown().forEach(x => load(x)); } return; }
+  if (a === "gweb" && s.length === 1) { const r = await api("/google/web", { p: paths[0] }); return r.ok || toast(r.error); }
   if (a === "logout") { if (confirm("Выйти из Яндекс Диска на этом компьютере?")) { await api("/yandex/logout", {}); await state(); shown().forEach(x => load(x)); } return; }
   if (a === "new") return edit(p, null);
   if (a === "ren" && s.length === 1) return edit(p, s[0]);
@@ -195,14 +222,14 @@ async function act(p, a, b) {
   if (a === "app" && s.length === 1) { const r = await api("/open", { d: p.d, p: paths[0] }); return r.ok || toast(r.error); }
   if (a === "finder" && s.length === 1) return api("/open", { d: "local", p: paths[0], show: true });
   if (a === "unpack" && s.length === 1) { toast("Распаковываю…"); const r = await api("/unpack", { d: p.d, p: paths[0] }).catch(() => ({})); toast(r.ok ? (r.job ? "Распаковал, загружаю папку" : "Готово: папка рядом с архивом") : r.error || "Не получилось распаковать"); poll(); return refresh(p.d); }
-  if (a === "get" && s.length) { const r = await api("/download", { d: p.d, paths }); toast(r.ok ? "Скачиваю в «Загрузки»" : r.error); return poll(); }
+  if (a === "get" && s.length) { const dir = await VG.dkWhere(); if (dir === null) return; const r = await api("/download", { d: p.d, paths, dir }); toast(r.ok ? `Скачиваю в «${where(dir)}»` : r.error); return poll(); }
   if (a === "restore" || a === "purge" || a === "empty") {
     if (a !== "restore" && !confirm(a === "empty" ? `Очистить корзину (${p.all.length})?\n\nВернуть файлы будет нельзя.` : `Удалить совсем: ${s.length === 1 ? "«" + s[0].name + "»" : s.length + " шт."}?\n\nВернуть будет нельзя.`)) return;
     const r = await api("/trash", { d: p.d, what: a === "purge" ? "remove" : a, ids: s.map(x => x.id) }); if (!r.ok) toast(r.error); else if (a === "restore") toast("Вернул на место"); p.sel.clear(); return load(p, true).then(() => bar(p));
   }
   if (a === "del" && s.length) {
     const what = s.length === 1 ? `«${s[0].name}»` : `выбранное (${s.length})`;
-    if (!confirm(`Убрать ${what} в корзину?\n\n${p.d === "local" ? "Окажется в корзине компьютера." : "Можно вернуть в течение 30 дней."}`)) return;
+    if (p.d === "google" && p.path() === "/По ссылке" ? !confirm(`Убрать ${what} из списка ссылок?\n\nСам файл останется у владельца.`) : !confirm(`Убрать ${what} в корзину?\n\n${p.d === "local" ? "Окажется в корзине компьютера." : "Можно вернуть в течение 30 дней."}`)) return;
     const r = await api("/delete", { d: p.d, paths }); if (!r.ok) toast(r.error);
     p.sel.clear(); refresh(p.d);
   }
@@ -210,6 +237,7 @@ async function act(p, a, b) {
 function show(p, x) {
   if (x.dir && !x.whole) return go(p, join(p.path(), x.name));
   if (x.whole) return api("/open", { d: p.d, p: join(p.path(), x.name) }).then(r => r.ok || toast(r.error));
+  if (x.web) return api("/google/web", { p: join(p.path(), x.name) }).then(r => r.ok || toast(r.error));
   VG.fview.open(file(p, x), { list: p.items.filter(y => !y.dir).map(y => file(p, y)) });
 }
 function edit(p, x) {                                              // a name typed right in its place
@@ -249,21 +277,29 @@ function openMenu(p, x, e) {
   if (p.sp === "links") return;
   const n = p.sel.size, one = n === 1, z = x && !x.dir && VG.fview.kind(x.name) === "zip";
   const it = p.sp === "trash" ? [n && ["restore", "Вернуть на место"], n && ["purge", "Удалить совсем"], p.all.length && ["empty", "Очистить корзину"]]
-    : [x && one && ["open", x.dir ? "Открыть" : "Посмотреть"], x && one && !x.dir && ["app", "Открыть в программе"], z && one && ["unpack", "Распаковать"], n && p.d !== "local" && ["get", "Скачать на компьютер"], x && one && p.d === "local" && ["finder", win ? "Показать в Проводнике" : "Показать в Finder"], one && ["ren", "Переименовать"], x?.dir && ["pin", "Закрепить слева"], ["new", "Новая папка"], n && ["del", "В корзину"]];
+    : [x && one && ["open", x.dir ? "Открыть" : "Посмотреть"], x && one && !x.dir && !x.web && ["app", "Открыть в программе"], x && one && p.d === "google" && !x.sec && ["gweb", "Открыть на сайте Google"], z && one && ["unpack", "Распаковать"], n && p.d !== "local" && ["get", "Скачать на компьютер"], x && one && p.d === "local" && ["finder", win ? "Показать в Проводнике" : "Показать в Finder"], one && ["ren", "Переименовать"], x?.dir && ["pin", "Закрепить слева"], ["new", "Новая папка"], n && ["del", "В корзину"]];
   const L = it.filter(Boolean); if (!L.length) return; popup(L.map(([a, t]) => `<button data-a="${a}">${t}</button>`).join(""), e.clientX, e.clientY);
   menu.onclick = (ev) => { const a = ev.target.dataset.a; if (a) { closeMenu(); act(p, a, root); } };
 }
 function settings(p, b) {                                          // the exact numbers and the trash: a click on «569 ГБ из 1 ТБ»
   const s = p.space; if (!s) return; const r = b.getBoundingClientRect(), srv = p.d === "server";
-  popup(`<h4>${esc(D(p.d).name)}</h4><div><span>Занято</span><b>${exact(s.used)}</b></div><div><span>Свободно</span><b>${exact(Math.max(0, s.quota - s.used))}</b></div><div><span>Всего</span><b>${exact(s.quota)}</b></div>${s.trash ? `<div><span>В корзине</span><b>${exact(s.trash)}</b></div>` : ""}
-    ${srv ? `<div><span>Хранить в корзине</span><select>${[7, 14, 30, 60].map(n => `<option value="${n}">${n} дней</option>`).join("")}</select></div>` : p.d === "yandex" ? `<div><span>Корзина</span><b>30 дней, так у Яндекса</b></div><button data-a="logout">Выйти из Яндекса</button>` : ""}`, r.left + 20, r.top - 230, "set");
+  popup(`<h4>${esc(D(p.d).name)}</h4><div><span>Занято</span><b>${exact(s.used)}</b></div>${s.endless ? "" : `<div><span>Свободно</span><b>${exact(Math.max(0, s.quota - s.used))}</b></div><div><span>Всего</span><b>${exact(s.quota)}</b></div>`}${s.trash ? `<div><span>В корзине</span><b>${exact(s.trash)}</b></div>` : ""}
+    ${srv ? `<div><span>Хранить в корзине</span><select>${[7, 14, 30, 60].map(n => `<option value="${n}">${n} дней</option>`).join("")}</select></div>` : p.d === "yandex" ? `<div><span>Корзина</span><b>30 дней, так у Яндекса</b></div><button data-a="logout">Выйти из Яндекса</button>` : p.d === "google" ? `<div><span>Корзина</span><b>30 дней, так у Google</b></div>${s.mail ? `<div><span>Почта</span><b>${esc(s.mail)}</b></div>` : ""}<button data-a="glogout">Выйти из Google</button>` : ""}`, r.left + 20, r.top - 230, "set");
   const z = zoom(); menu.style.top = (r.top - root.getBoundingClientRect().top) / z - menu.offsetHeight - 6 + "px"; menu.onclick = (e) => { if (e.target.dataset.a) { closeMenu(); act(p, e.target.dataset.a); } };
   if (srv) { const c = menu.querySelector("select"); c.value = 30; api("/trash", { d: "server" }).then(t => { if (t.ok) { if (![7, 14, 30, 60].includes(t.days)) c.insertAdjacentHTML("beforeend", `<option value="${t.days}">${t.days} дней</option>`); c.value = t.days; } }); c.onchange = () => api("/trash", { d: "server", what: "days", days: +c.value }).then(t => toast(t.ok ? "Сохранил" : t.error)); }
+}
+
+function askLink(p, b) {                                           // a link a client has sent
+  const r = b.getBoundingClientRect(); popup(`<h4>Ссылка от клиента</h4><input class="dk-gl" spellcheck="false" autocomplete="off" placeholder="https://drive.google.com/…"><button data-ok>Открыть</button>`, r.right + 6, r.top, "set");
+  const m = menu, i = m.querySelector("input"); i.focus();
+  const run = async () => { const u = i.value.trim(); if (!u) return; const a = await api("/google/link", { url: u }).catch(() => ({ error: "Не получилось открыть" })); if (!a.ok) return toast(a.error); if (menu === m) closeMenu(); p.sp = null; p.at.google === a.path ? load(p) : visit(p, { d: "google", at: a.path }); };
+  m.onclick = (e) => { if (e.target.closest("[data-ok]")) run(); }; i.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Enter") run(); if (e.key === "Escape") closeMenu(); };
 }
 
 /* ---------- dragging ---------- */
 const paneAt = (el) => { const n = el?.closest?.(".dk-pane"); return n ? panes[+n.dataset.i] : null; };
 function target(el) {                                              // what is under the cursor -> {p, d, at, el, tab, pin}
+  const gg = el?.closest?.("[data-g]"); if (gg) return { side: true, d: "google", at: gg.dataset.g, el: gg };
   const pn = el?.closest?.(".dk-pin[data-k]"), pr = pn?.getBoundingClientRect(), pk = pr && (drag?.y - pr.top) / pr.height;
   if (pn && drag?.dirs && (pk < .25 || pk > .75)) return { side: true, pin: true, n: +pn.dataset.k + (pk > .5 ? 1 : 0), el: root.querySelector(".dk-pins") };       // between two = pin it here
   if (pn) { const x = pins[+pn.dataset.k]; return { side: true, d: x.d, at: x.p, el: pn }; }
@@ -322,6 +358,7 @@ function build() {
     const pn = e.target.closest(".dk-pin"); if (pn) {
       if (e.target.closest("[data-unpin]")) { pins.splice(+pn.dataset.k, 1); return savePins(); } const p = panes[active];
       if (pn.dataset.go === "trash") return p.d === "local" ? api("/trash", { d: "local" }) : D(p.d).on && visit(p, { d: p.d, sp: "trash" }); if (pn.dataset.go) return visit(p, { d: "server", sp: "links" });
+      if (pn.dataset.g) return visit(p, { d: "google", at: pn.dataset.g }); if (pn.matches("[data-glink]")) return askLink(p, pn); if (pn.matches("[data-gpc]")) return visit(p, { d: "local", at: p.at.local || home });
       const x = pins[+pn.dataset.k]; return visit(p, { d: x.d, at: x.p });
     }
     const p = paneAt(e.target); if (!p) return;
@@ -391,7 +428,7 @@ VG.modes.dk = {
     root.classList.remove("finder"); finder?.el?.classList.remove("over");
     const t = finder, p = t?.p || panes[active], d = t?.tab || t?.d || p.d; if (t?.pin) return toast("Закрепить можно папку из списка справа");
     if (!D(d).on) return toast("Сначала подключи этот диск");
-    const at = t && !t.tab ? t.at : p.at[d] || (d === "local" ? home : "/"); const r = await api("/upload", { d, p: at, paths }); if (!r.ok) toast(r.error); poll();
+    const at = t && !t.tab ? t.at : p.at[d] || start(d); const r = await api("/upload", { d, p: at, paths }); if (!r.ok) toast(r.error); poll();
   },
   renderHistory(el) { el.innerHTML = `<div class="empty">Перетащи файл на вкладку другого диска: она откроется, и его можно положить в нужную папку. Между дисками файлы копируются, внутри одного переносятся. Двойной клик открывает файл</div>`; },
   reload() { if (built) state().then(() => { layout(); shown().forEach(p => load(p, true)); }); },

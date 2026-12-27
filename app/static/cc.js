@@ -107,7 +107,7 @@ function renderTree() {
     if (edit?.kind === "proj" && edit.parent === p.id) inner.appendChild(editRow(d + 1, "Название подпроекта", (v) => addProject(v, p.id)));
     walk(p.id, d + 1, inner);
     const cs = chatsIn(p.id);
-    cs.forEach(c => inner.appendChild(chatRow(c, d)));
+    chatTree(cs, d, inner);
     if (!cs.length && !kidsOf(p.id).length && !(edit?.parent === p.id)) {
       const e = document.createElement("div"); e.className = "cc-empty"; e.style.setProperty("--d", d); e.textContent = "пока без чатов"; inner.appendChild(e);
     }
@@ -138,7 +138,7 @@ function renderTree() {
   box.appendChild(h);
   if (fold.chats) {
     const loose = chatsIn(null).sort((a, b) => (b.updated || 0) - (a.updated || 0));
-    loose.forEach(c => box.appendChild(chatRow(c, -1)));
+    chatTree(loose, -1, box);
     if (!loose.length) { const e = document.createElement("div"); e.className = "cc-empty"; e.style.paddingLeft = "12px"; e.textContent = "пока без чатов"; box.appendChild(e); }
   }
   box.scrollTop = sc;
@@ -167,6 +167,37 @@ function renderArchive(box) {
     box.appendChild(row);
   });
 }
+/* chats inside a chat (Dima, 2026-12-25), as in the Claude app; one whose outer chat is elsewhere or in the archive stands on its own */
+let subOf = null;                                    // «Новый подчат»: the chat being started goes inside this one
+const shut = new Set(JSON.parse(localStorage.getItem("cc.shut") || "[]"));
+function chatTree(list, d, into) {
+  const ids = new Set(list.map(c => c.id)), up = new Map(list.map(c => [c.id, c.parent]));
+  const loops = (c) => { let x = c.id, n = 0; while (x && ids.has(x) && n++ < 30) x = up.get(x); return n > 29; };
+  const inside = (c) => c.parent && c.parent !== c.id && ids.has(c.parent) && !loops(c);
+  const put = (c, k, box) => {
+    const row = chatRow(c, k), kids = list.filter(x => inside(x) && x.parent === c.id), fresh = subOf === c.id && !cur;
+    box.appendChild(row);
+    if (!kids.length && !fresh) return;
+    const wrap = document.createElement("div"), inner = document.createElement("div"), closed = shut.has(c.id) && !fresh;
+    wrap.className = "cc-kids" + (closed ? " closed" : ""); wrap.appendChild(inner); box.appendChild(wrap);
+    if (kids.length && !row.querySelector("input")) {
+      row.style.paddingLeft = ""; row.classList.add("up"); row.classList.toggle("closed", closed);
+      row.insertAdjacentHTML("afterbegin", `<button class="cc-tw" type="button" aria-label="Подчаты" title="Свернуть или развернуть подчаты (${kids.length})">${I.tw}</button>`);
+      row.querySelector(".cc-tw").onclick = (e) => {
+        e.stopPropagation(); shut.has(c.id) ? shut.delete(c.id) : shut.add(c.id);
+        localStorage.setItem("cc.shut", JSON.stringify([...shut])); renderTree();
+      };
+      row.querySelector(".cc-tw").ondblclick = (e) => e.stopPropagation();
+    }
+    if (fresh) {
+      const n = document.createElement("div"); n.className = "cc-row ch on sub"; n.style.setProperty("--d", Math.max(0, k) + 1);
+      n.innerHTML = '<span class="nm">Новый подчат</span>'; inner.appendChild(n);
+    }
+    kids.forEach(x => put(x, Math.max(0, k) + 1, inner));
+  };
+  list.filter(c => !inside(c)).forEach(c => put(c, d, into));
+}
+function newSub(c) { newChat(); subOf = c.id; renderTree(); }
 function chatRow(c, d) {
   const row = document.createElement("div");
   row.className = "cc-row ch" + (c.id === cur ? " on" : "");
@@ -256,9 +287,10 @@ function projMenu(p, row, e) {
   });
 }
 function chatMenu(c, row, e) {
-  ctx(row, e, item("ren", "ren", "Переименовать") + item("arch", "arch", "Архивировать")
+  ctx(row, e, item("sub", "sub", "Новый подчат") + '<div class="sep"></div>' + item("ren", "ren", "Переименовать") + item("arch", "arch", "Архивировать")
     + '<div class="sep"></div>' + item("del", "del", "Удалить", "danger"), async (v) => {
-    if (v === "ren") { edit = { kind: "chat", id: c.id }; renderTree(); }
+    if (v === "sub") newSub(c);
+    else if (v === "ren") { edit = { kind: "chat", id: c.id }; renderTree(); }
     else if (v === "arch") { apply(await api(`/api/chat/${c.id}/archive`, {})); if (cur === c.id) newChat(); toast("Чат в архиве"); }
     else if (v === "del") delChat(c);
   });
@@ -1083,7 +1115,7 @@ function renderLimits() {
 /* live refresh while something runs */
 let pollT = null, lastSig = "", lastTree = "";
 /* what the list on the left shows: it is drawn again only when this changes */
-const treeSig = () => JSON.stringify([cur, S.settings.project, S.settings.engine, S.projects, S.chats.map(c => [c.id, c.title, c.project, !!c.archived, c.engine, c.device, c.cwd, ACTIVE(c) ? Math.round(c.run.pct) : -1])]);
+const treeSig = () => JSON.stringify([cur, S.settings.project, S.settings.engine, S.projects, S.chats.map(c => [c.id, c.title, c.project, !!c.archived, c.parent, c.engine, c.device, c.cwd, ACTIVE(c) ? Math.round(c.run.pct) : -1])]);
 function poll() {
   clearTimeout(pollT);
   if (VG.mode !== "cc") return;
@@ -1136,7 +1168,7 @@ async function openChat(id) {
   $("text").focus();
 }
 function newChat(project) {
-  cur = null; msgs = []; files = []; renderChips();
+  cur = null; subOf = null; msgs = []; files = []; renderChips();
   VG.panes?.ccChat("");
   if (project) api("/api/settings", { project }).then(apply);
   setChatLayout(false, true);
@@ -1191,7 +1223,7 @@ async function submit(e) {
     const st = S.settings;
     await askBridge(st);
     const loc = engineOf(cur && chatOf(cur)) === "local";
-    const r = await api("/api/send", { chat: cur, text, files, project: st.project, cwd: st.cwd, engine: st.engine || "claude",
+    const r = await api("/api/send", { chat: cur, parent: cur ? null : subOf, text, files, project: st.project, cwd: st.cwd, engine: st.engine || "claude",
       model: loc ? st.local_model : st.model, effort: loc ? st.local_effort : st.effort,
       reply: cur && reply ? { id: reply.id, quote: reply.quote || null } : null });
     if (!r.ok) { toast(r.error); return; }

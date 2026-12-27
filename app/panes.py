@@ -145,11 +145,15 @@ def _delegate_cls():
 
 
 def _notify(text: str) -> None:
-    try:
-        import json
-        _window.evaluate_js(f"window.VG && VG.toast({json.dumps(text, ensure_ascii=False)})")
-    except Exception:  # noqa: BLE001
-        pass
+    """A toast in VG's page. Called by the delegate on the main thread, and evaluate_js waits for that very thread:
+    from here it froze the whole window for good (a file downloaded in a tab, 2026-12-25), so it goes from its own."""
+    def go():
+        try:
+            import json
+            _window.evaluate_js(f"window.VG && VG.toast({json.dumps(text, ensure_ascii=False)})")
+        except Exception:  # noqa: BLE001
+            pass
+    threading.Thread(target=go, daemon=True, name="pane-toast").start()
 
 
 # Logins must survive restarts: pywebview starts VG in «private mode» and WIPES WebKit's default store every launch

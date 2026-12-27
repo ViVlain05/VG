@@ -10,7 +10,8 @@ The Claude app and the Claude Code that VG starts keep their conversations in th
                 it was and never re-reads the file, so its next message would drop VG's turns. An idle one is ended (the
                 app starts it again from the file); a working one is left alone. Prints VG_FREE none|freed|busy|tasks
   open <sid>    show a chat made in VG in the app too (the app's own link, claude://resume). Prints VG_OPEN ok
-Only reads the app's files; never edits a conversation."""
+cc_carry.py beside it keeps what is needed to work with Windows switched off (folders on the Mac, the ends of conversations);
+a conversation is written to in one case only: what was said on the server meanwhile is added to its end."""
 import base64
 import ctypes
 import glob
@@ -257,6 +258,7 @@ def app_chat(p):
         return None
     return {"app_id": j["sessionId"], "sid": j["cliSessionId"], "title": j.get("title") or "", "cwd": cwd,
             "archived": bool(j.get("isArchived")), "model": j.get("model") or "", "effort": j.get("effort") or "",
+            "parent": str((j.get("spawnedFrom") or {}).get("sessionId") or "") if isinstance(j.get("spawnedFrom"), dict) else "",
             "prior": [x for x in j.get("priorCliSessionIds") or [] if isinstance(x, str) and x != j["cliSessionId"]],
             "created": (j.get("createdAt") or 0) / 1000, "updated": (j.get("lastActivityAt") or 0) / 1000}
 
@@ -345,6 +347,11 @@ def free(sid):
     return "busy"
 
 
+def find_talk(sid):
+    hit = glob.glob(os.path.join(glob.escape(PROJECTS), "*", sid + ".jsonl")) if UUID.match(str(sid)) else []
+    return max(hit, key=os.path.getmtime) if hit else None
+
+
 # ------------------------------------------------------------------ the loop
 def loop(out):
     me = f"{os.getpid()}-{time.time()}"
@@ -355,6 +362,13 @@ def loop(out):
     except (AttributeError, OSError):
         pass
     talks, meta, sent, kept, beat, beat_t, last = {}, {}, {}, 0.0, None, time.time(), None
+    carry = None
+    try:
+        import cc_carry
+        carry = cc_carry.Carry(out, {"read_json": read_json, "write_json": write_json, "find": find_talk, "free": free,
+                                     "projects": PROJECTS, "cache": CACHE})
+    except Exception as e:  # noqa: BLE001
+        write_json(os.path.join(out, "carry.json"), {"error": f"{type(e).__name__}: {e}"})
     while True:
         b = read_json(os.path.join(out, "beat"))
         if b != beat:
@@ -377,6 +391,8 @@ def loop(out):
                 chats.append(meta[p][1])
         chats.sort(key=lambda c: c["updated"], reverse=True)              # today's chats first
         now_live, index = live(), []
+        if carry:
+            carry.feed(chats, now_live)
         for c in chats:
             row = dict(c, status="", act="", rev="")
             if not c["archived"]:

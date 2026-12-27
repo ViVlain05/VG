@@ -39,7 +39,7 @@ def create_app() -> Flask:
     from . import feedback            # «Сообщить об ошибке»
     app.register_blueprint(feedback.bp)
     feedback.start()
-    from . import disk_view, disks    # «Диски»: Yandex, the server's drive, this computer; looking at files
+    from . import disk_view, disks, gdrive    # «Диски»: Yandex, the server's drive, this computer; looking at files
     app.register_blueprint(disks.bp)
     disks.start()
     from . import board               # SP — the board (tldraw)

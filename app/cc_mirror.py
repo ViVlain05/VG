@@ -76,9 +76,10 @@ def _python(vm: str) -> tuple[str, str] | None:
 def _put_script() -> None:
     d = folder()
     d.mkdir(parents=True, exist_ok=True)
-    src, dst = Path(__file__).with_name("cc_win.py"), d / "cc_win.py"
-    if not dst.exists() or dst.read_bytes() != src.read_bytes():
-        shutil.copyfile(src, dst)
+    for n in ("cc_carry.py", "cc_win.py"):
+        src, dst = Path(__file__).with_name(n), d / n
+        if not dst.exists() or dst.read_bytes() != src.read_bytes():
+            shutil.copyfile(src, dst)
 
 
 def _tool(vm: str, *args: str, timeout: float = 60) -> str:
@@ -143,6 +144,8 @@ def _loop() -> None:
                 _beat()
             n += 1
             tick()
+            from . import cc_away
+            cc_away.tick()
         except Exception as e:  # noqa: BLE001
             log("[mirror]", type(e).__name__, e)
         time.sleep(EVERY)
@@ -336,7 +339,7 @@ def _effort(e: str) -> str:
 def _mine(cc, c: dict) -> bool:
     """VG's own turn (running, waiting, parked): the app's copy is behind, hands off."""
     t = cc._running.get(c["id"])
-    return bool(t and t.is_alive() or c.get("pending") or c.get("status") == "waiting_backend"
+    return bool(t and t.is_alive() or c.get("away") or c.get("pending") or c.get("status") == "waiting_backend"
                 or c.get("status") == "running" and not c.get("app_busy"))
 
 
@@ -383,6 +386,11 @@ def apply(rows: list[dict]) -> bool:
                     later = True
                     continue
                 later = _row(cc, c, r, msgs) or later
+            ids = {c["app_id"]: c["id"] for c in s["chats"] if c.get("app_id")}
+            for r in rows:                                   # chats inside a chat, as in the app
+                kid, up = ids.get(r["app_id"]), ids.get(r.get("parent") or "")
+                if kid and up and kid != up:
+                    cc._chat(s, kid)["parent"] = up
             if json.dumps(s, ensure_ascii=False, sort_keys=True) != before:
                 cc.save(s)
         return later

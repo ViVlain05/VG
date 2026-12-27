@@ -1053,6 +1053,12 @@ def _wait_ready(kind: str, chat: dict | None = None) -> bool:
         from . import ve_llm
         vm = ve_llm.vm_pick() or {}
         return vm.get("state") == "running" and ve_llm.gate(force=False, vm=vm["name"])[0]
+    if kind == "away":                 # Windows is off and the server was not ready: whichever comes first
+        from . import cc_away
+        return cc_away.ready()
+    if kind == "back":                 # Windows is on again: the answers from the server are being added to the conversation
+        from . import cc_away
+        return cc_away.settled(chat or {})
     if kind == "app":                  # the Claude app was working in this chat (app/cc_mirror.py); run_turn looks again
         from . import cc_mirror
         return not cc_mirror.busy(chat or {})
@@ -1073,7 +1079,7 @@ def _wait_loop() -> None:
             ready: dict[str, bool] = {}
             for c in parked:
                 kind = c["wait"]
-                k = f"app:{c['id']}" if kind == "app" else kind         # the app: each chat on its own
+                k = f"{kind}:{c['id']}" if kind in ("app", "back") else kind         # each chat on its own
                 if k not in ready:
                     try:
                         ready[k] = _wait_ready(kind, c)
@@ -1499,6 +1505,10 @@ def api_send():
     c = _chat(s, b.get("chat"))
     now = time.time()
     if not c:
+        up = _chat(s, b.get("parent"))               # a chat inside a chat: the same AI, project and folder
+        if up:
+            b = {**b, "engine": engine_of(up), "project": up.get("project"), "cwd": up.get("cwd"),
+                 "device": up.get("device") if up.get("device") in ("mac", "pc") else b.get("device")}
         proj = _proj(s, b.get("project") if "project" in b else st.get("project"))
         eng = b.get("engine") if b.get("engine") in ENGINES else st.get("engine", "claude")
         if proj and proj_engine(proj) != eng:           # another AI's project: this one doesn't see it
@@ -1543,6 +1553,9 @@ def api_send():
                  "ultra": bool(b["ultra"]) if "ultra" in b else bool(st.get("ultra")),
                  "created": now, "updated": now, "session_id": None, "status": "waiting_backend",
                  "status_text": WAITING_HUB if gst else WAITING, "run": None}
+        if up:
+            c["parent"] = up["id"]
+            c["brief"] = True
         s["chats"].append(c)
     if engine_of(c) == "claude" and c.get("device") != "hub":
         from . import setup
@@ -2180,7 +2193,7 @@ def api_media_open():
 def linked_file(raw: str, cwd: str | None) -> Path | None:
     """[text](file) in an answer -> the file: absolute or from the chat's folder, %20, «:12» / «#L12» after the name."""
     from urllib.parse import unquote
-    from . import cc_mirror, media
+    from . import cc_away, media
     s = str(raw or "").strip()
     if s.lower().startswith("file://"):
         s = re.sub(r"^/(?=[A-Za-z]:)", "", s[7:])
@@ -2193,7 +2206,7 @@ def linked_file(raw: str, cwd: str | None) -> Path | None:
                 continue
             x = f"{cwd}\\{x}" if is_win(cwd) or cwd.startswith("\\\\") else os.path.join(os.path.expanduser(cwd), x)
         if not IS_WIN:
-            x = cc_mirror.mac_path(x)
+            x = cc_away.to_mac(x)              # \\Mac\Home, and the Mac's copy of a folder of the virtual machine
             if is_win(x):                      # the virtual machine's own disk: out of the Mac's reach
                 continue
         p = media.safe_path(x)
@@ -2379,6 +2392,7 @@ def _update_chat(cid: str, fn) -> dict | None:
 
 REPLY_SHOW = 280          # what the bubble shows of the message being answered
 REPLY_QUOTE = 4000        # what the AI gets of it
+BRIEF_MAX = 30000         # a chat inside a chat starts with the last part of the outer one
 REHIST_MAX = 60000        # an edited message re-sends the conversation before it (fresh session), capped
 
 
@@ -2431,6 +2445,17 @@ def compose(c: dict | None, msg: dict | None) -> dict | None:
             text = (f"Продолжение нашего разговора (сообщение ниже пользователь отредактировал). Переписка до него:\n\n"
                     f"<history>\n{hist}\n</history>\n\nСообщение:\n{text}")
         _update_chat(c["id"], lambda x: x.pop("rehist", None))
+    if c.get("brief") and not c.get("session_id") and c.get("parent"):       # the first turn of a chat inside a chat
+        up = _chat(load(), c["parent"]) or {}
+        hist = "\n\n".join(("Пользователь: " if m["role"] == "user" else "Ты: ") + m["text"] for m in messages(c["parent"])
+                           if m.get("role") in ("user", "assistant") and (m.get("text") or "").strip())
+        if hist:
+            cut = "…\n" if len(hist) > BRIEF_MAX else ""
+            text = (f"<system-reminder>\nЭто отдельный подчат внутри чата «{up.get('title') or ''}». Ниже последние сообщения основного чата: "
+                    f"они только для контекста, работай над тем, что пользователь пишет здесь.\n<history>\n{cut}{hist[-BRIEF_MAX:]}\n</history>\n"
+                    f"</system-reminder>\n\n{text}")
+        if engine_of(c) == "local":                    # it has no session: said once; the others — until their session is there
+            _update_chat(c["id"], lambda x: x.pop("brief", None))
     return {**msg, "text": text} if text != (msg.get("text") or "") else msg
 
 
@@ -2463,7 +2488,7 @@ def edit_message(cid: str, mid: str, text: str) -> dict:
         msgs = msgs[:i] + [new]
         save_messages(cid, msgs)
         had = bool(c.get("session_id")) or engine_of(c) == "local"
-        for k in ("app_id", "app_rev", "app_title", "app_arch", "app_open", "imported"):    # a new session: the talk before
+        for k in ("app_id", "app_rev", "app_title", "app_arch", "app_open", "imported", "away"):    # a new session: the talk before
             c.pop(k, None)                                          # the edit stays in the Claude app and comes back as its chat
         c.update(session_id=None, pending=new["id"], updated=now, status="waiting_backend", status_text=_waiting(c),
                  error=None)
@@ -2550,7 +2575,12 @@ def run_turn(cid: str, timeout: float = 3600) -> str:
     info = ve_llm.probe_claude(vm["name"])
     if not info.get("ok") or not info.get("home"):
         raise ve_llm.LlmError("Claude Code в Windows не найден")
-    from . import cc_mirror
+    from . import cc_away, cc_mirror
+    why = cc_away.home(c)                          # said on the server while Windows was off: first into the conversation
+    if why:
+        _update_chat(cid, lambda x: x.update(status="waiting_backend", status_text=why, wait="back"))
+        _ensure_waiter()
+        return ""
     why = cc_mirror.before(c, vm["name"])          # the Claude app holds this chat: it lets go, or the message waits
     if why:
         _update_chat(cid, lambda x: (x.update(status="waiting_backend", status_text=why, wait="app"), x.pop("app_busy", None)))
@@ -2800,10 +2830,11 @@ def _sync_after() -> None:
         pass
 
 
-def run_turn_pc(cid: str, timeout: float = 3600) -> str:
+def run_turn_pc(cid: str, timeout: float = 3600, away: bool = False) -> str:
     """The chat's pending message to Claude Code on the home PC: ssh pc -> WSL sandbox vgclaude -> vgcc-turn, which runs
     `claude -p --output-format stream-json` behind the PC's own VPN + kill switch (no Mac VPN gate, no VM). Files of
-    the message travel inside the request and land in the chat's folder on the PC."""
+    the message travel inside the request and land in the chat's folder on the PC.
+    away: the chat lives in Windows, which is off (app/cc_away.py): its conversation goes there first and comes back after."""
     from . import pc_remote
     c = _chat(load(), cid)
     if not c or not c.get("pending"):
@@ -2814,7 +2845,7 @@ def run_turn_pc(cid: str, timeout: float = 3600) -> str:
     h = pc_remote.health(max_age=5)
 
     def park(why: str) -> str:              # the message waits; _wait_loop sends it once the PC's VPN is up
-        _update_chat(cid, lambda x: x.update(status="waiting_backend", status_text=why, wait="pc_vpn"))
+        _update_chat(cid, lambda x: x.update(status="waiting_backend", status_text=why, wait="away" if away else "pc_vpn"))
         _ensure_waiter()
         log("[cc] pc turn parked:", cid, why)
         return ""
@@ -2839,7 +2870,17 @@ def run_turn_pc(cid: str, timeout: float = 3600) -> str:
         _update_chat(cid, lambda x: _begin(x, dict(run)))
         pc_put(cid, p)
         files.append({"name": p.name, "uploaded": True})
+    if away:
+        from . import cc_away
+        run["action"] = "Переношу разговор на сервер"
+        _update_chat(cid, lambda x: _begin(x, dict(run)))
+        c, note, before = cc_away.take(c)
+        # a resumed talk goes by its habits, not by the system prompt: the place is said in the message too (cc_win.py hides it)
+        msg = {**msg, "text": f"<system-reminder>\n{note}\n</system-reminder>\n\n" + (before + "\n\n" if before else "") + (msg.get("text") or "")}
     cmd, _env = build_command(c)
+    if away:
+        cmd[cmd.index("--append-system-prompt") + 1] += "\n\n" + note
+        cmd += ["--disallowedTools", cc_away.NOT_THERE]
     req = {"cid": cid, "args": cmd[1:], "prompt": _sync_before(cid, run, msg.get("text") or ""), "files": files}
     from . import bridge
     bri = bridge.info()
@@ -3052,7 +3093,7 @@ def start_turn(cid: str) -> bool:
     if engine_of(c) == "claude" and (c or {}).get("device") == "pc":   # own VPN + kill switch there: no Mac gate, no VM
         def go_pc():
             try:
-                run_turn_pc(cid)
+                run_turn_pc(cid, away=bool(c.get("away")))
             except Exception as e:  # noqa: BLE001
                 log("[cc] pc turn failed:", e)
                 _update_chat(cid, lambda x: x.update(status="error", status_text=str(e)[:300])
@@ -3091,8 +3132,14 @@ def start_turn(cid: str) -> bool:
         return True
 
     def go():
-        from . import ve_llm
+        from . import cc_away, ve_llm
         try:
+            if cc_away.use(_chat(load(), cid)):          # Windows is off: Claude on the server, hands on this Mac
+                try:
+                    run_turn_pc(cid, away=True)
+                finally:
+                    cc_away.collect(cid)
+                return
             run_turn(cid)
         except ve_llm.VpnInterrupted:
             log("[cc] turn cut by the VPN kill-switch", cid)
@@ -3105,7 +3152,7 @@ def start_turn(cid: str) -> bool:
             log("[cc] turn failed:", e)
             if "не запущена" in str(e):              # Windows is off: the message waits for it (never booted by VG)
                 _update_chat(cid, lambda x: x.update(status="waiting_backend", wait="vm_off",
-                                                     status_text="В очереди: виртуалка с Windows выключена"))
+                                                     status_text=cc_away.why_not(_chat(load(), cid))))
             else:
                 _update_chat(cid, lambda x: x.update(status="error", status_text=str(e)[:300]) if x.get("status") == "running"
                              else x.update(status_text=str(e)[:300]))

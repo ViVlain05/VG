@@ -116,6 +116,10 @@ html.lite *, html.lite *::before, html.lite *::after { backdrop-filter:none !imp
 .ccvpn button { height:28px; padding:0 12px; border-radius:8px; font-size:12px; color:#fff; background:rgba(255,80,80,.28); border:0; cursor:pointer; }
 .ccvpn button:hover { background:rgba(255,80,80,.42); }
 .ccvpn button:disabled { opacity:.6; cursor:default; }
+.ccvpn span { max-width:min(520px, 60vw); white-space:normal; }
+.ccvpn button, .ccvpn i { flex:none; }
+.srow[data-ccre] .stx small { white-space:normal; }
+.srow[data-ccre] small.bad { color:#ff9c8f; }
 
 /* ================= VD ================= */
 #view-vd { align-items:center; justify-content:center; padding:0 40px 26px; }
@@ -2538,6 +2542,9 @@ body.sp-resizing, body.sp-resizing * { cursor:col-resize !important; user-select
 .dk-pin em, .dk-row em { min-width:18px; height:18px; padding:0 5px; border-radius:9px; background:rgb(var(--a)); color:#0a0a0a; font:700 11px/18px var(--font); text-align:center; }
 .dk-row em { display:inline-block; margin-right:7px; }
 .dk-ph { padding:8px 10px; font-size:12.5px; color:#555; } .dk-pin ~ .dk-ph { display:none; } .dk.dragging .dk-ph { display:block; }
+.dk-g { flex:none; padding-bottom:8px; margin-bottom:8px; border-bottom:1px solid #1f1f1f; } .dk-g .dk-pin { height:33px; }
+.dk-side:has(.dk-g) { overflow:auto; scrollbar-width:none; } .dk-side:has(.dk-g) .dk-pins { flex:1 0 auto; } .dk-menu.set button[data-ok] { height:36px; padding:0; border-radius:10px; text-align:center; font-weight:600; background:rgb(var(--a)); color:#0a0a0a; }
+.dk-gl { width:100%; height:38px; margin-bottom:6px; padding:0 12px; box-sizing:border-box; border-radius:10px; border:1px solid #333; background:#0d0d0d; color:var(--fg); font:inherit; font-size:13.5px; outline:none; user-select:text; -webkit-user-select:text; } .dk-gl:focus { border-color:rgba(var(--a),.8); }
 .dk-sb { padding-top:8px; border-top:1px solid #1f1f1f; }
 .dk-panes { flex:1; min-width:0; min-height:0; display:grid; grid-template-columns:minmax(0,1fr); gap:10px; }
 .dk.two .dk-panes { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
@@ -2660,3 +2667,11 @@ body.sp-resizing, body.sp-resizing * { cursor:col-resize !important; user-select
 .updsoon button:hover { background:#262626; color:#fff; }
 .updsoon .go { background:#e8e8e8; color:#141414; font-weight:600; }
 .updsoon .go:hover { background:#fff; color:#141414; }
+
+/* chats inside a chat (Dima, 2026-12-25) */
+.cc-row.ch .cc-tw { position:absolute; left:calc(9px + var(--d, 0) * 16px); top:6px; width:20px; height:20px; display:grid; place-items:center; border-radius:6px; color:#666; }
+.cc-row.ch .cc-tw:hover { background:#262626; color:var(--fg); }
+.cc-row.ch .cc-tw svg { width:13px; height:13px; transition:transform .25s var(--ease); }
+.cc-row.ch.closed .cc-tw svg { transform:rotate(-90deg); }
+.cc-row.ch.up.on::before { display:none; }
+.cc-row.ch.up.on .cc-tw { color:var(--cc); }

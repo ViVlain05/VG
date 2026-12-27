@@ -26,7 +26,7 @@ from flask import Response, jsonify, request, send_file, stream_with_context
 
 from . import archive, vstream
 from .common import IS_WIN, SYS_PATH, log, open_path, read_json, write_json
-from .disks import D, DIR, DiskError, Local, NetError, _go, base, bp, copy, disk, join, norm, parent
+from .disks import D, DIR, DiskError, Local, NetError, _go, base, bp, copy, disk, join, norm, not_yet, parent
 
 BOX = DIR / "cache"
 NOTES_F = DIR / "notes.json"
@@ -104,6 +104,8 @@ def here(d: str, p: str, most: int = 600 << 20) -> Path:
             raise DiskError("Файла больше нет")
         return f
     size = info(d, p)["size"]
+    if d == "google":
+        size = D["google"].measure(p, size)
     if size > most:
         raise DiskError("Файл слишком большой для просмотра, скачай его")
     k = key(d, p)
@@ -205,6 +207,10 @@ def api_pic():
                             raise DiskError("Картинки нет")
                         with D["yandex"].open_url(re.sub(r"([?&]size=)[^&]*", lambda m: m[1] + ("XL" if w > 300 else "M"), u)) as r:
                             _put(f, r.read(40 << 20))
+                    elif d == "google" and (b := D["google"].picture(p, w)):
+                        _put(f, b)
+                    elif d == "google" and video:
+                        raise DiskError("Картинки нет")
                     elif video:
                         vstream.shot(which("ffmpeg"), str(here(d, p)), f, 1.0, w)
                     else:
@@ -329,6 +335,7 @@ def api_share():
         d, p = b.get("d"), norm(b.get("p"))
         disk(d)
         if d != "server":
+            not_yet(disk(d), s)
             i = info(d, p)
             s.mkdir("/Для клиентов")
             x = next((x for x in s.list("/Для клиентов") if x["name"] == base(p) and x["size"] == i["size"]), None)

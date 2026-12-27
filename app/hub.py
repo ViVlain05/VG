@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import gzip
 import json
+import subprocess
 import threading
 import time
 import urllib.error
@@ -92,6 +93,60 @@ def devices() -> dict:
 
 def edit_device(did: str, b: dict) -> dict:
     return _admin(f"/hub/admin/device/{did}", "POST", b)
+
+
+def owner() -> bool:
+    """This VG is the owner's and reaches the server itself, not by a code."""
+    from . import pc_remote, setup
+    return bool(setup.owner() and pc_remote.configured())
+
+
+# «Перезапустить Claude» (Dima, 2026-12-27): the server does it itself (server/hub/ccrestart.py). When the hub there does not
+# answer either, it is started again over ssh first.
+_re: dict = {"state": "idle", "step": "", "error": ""}
+_relock = threading.Lock()
+HUB_UP = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "pc", "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+          "-Command", "\"& C:\\VGWorker\\hubrestart.ps1; schtasks /Run /TN VGHub\""]
+
+
+def _revive(force: bool) -> None:
+    try:
+        r = subprocess.run(HUB_UP, capture_output=True, stdin=subprocess.DEVNULL, timeout=90)
+        if r.returncode == 255:
+            raise HubError("Комп не в сети")
+        for i in range(12):
+            try:
+                _admin("/hub/ping", timeout=5)
+                break
+            except HubError:
+                if i == 11:
+                    raise HubError("Сервер на компе не запустился") from None
+                time.sleep(3)
+        _admin("/hub/admin/restart", "POST", {"force": force})
+        _re.update(state="idle", step="", error="")             # from here the server tells how it goes
+    except Exception as e:  # noqa: BLE001
+        log("[hub] revive:", e)
+        _re.update(state="error", step="", error=str(e)[:200] if isinstance(e, HubError) else "Комп не отвечает")
+
+
+def restart(force: bool) -> dict:
+    with _relock:
+        if _re["state"] == "running":
+            return {"ok": True, **_re}
+        try:
+            r = _admin("/hub/admin/restart", "POST", {"force": force}, timeout=10)
+            _re.update(state="idle", step="", error="")
+            return r
+        except HubError as e:
+            if "нет связи" not in str(e):
+                raise
+        _re.update(state="running", step="Запускаю сервер на компе", error="")
+    threading.Thread(target=_revive, args=(force,), daemon=True, name="hub-revive").start()
+    return {"ok": True, **_re}
+
+
+def restart_state() -> dict:
+    return {"ok": True, **_re} if _re["state"] != "idle" else _admin("/hub/admin/restart", timeout=8)
 
 
 # ------------------------------------------------------------------ guest
@@ -242,7 +297,7 @@ def stop(cid: str) -> None:
 def public() -> dict:
     c = cfg()
     if not c:
-        return {"connected": False}
+        return {"connected": False, "owner": owner()}
     m = me_cached()
     return {"connected": True, "claude": c.get("claude", True), "name": c["name"], "url": c["url"], "host": c["url"].split("//", 1)[-1],
             "online": m.get("online"), "storage": m.get("storage"), "budget": m.get("budget"), "five": m.get("five"),
@@ -302,6 +357,18 @@ def api_check():
 @bp.get("/api/hub")
 def api_state():
     return jsonify(ok=True, **public())
+
+
+@bp.route("/api/hub/restart", methods=["GET", "POST"])
+def api_restart():
+    if not owner():
+        return _err(HubError("Перезапускать Claude может только владелец сервера"), 403)
+    try:
+        if request.method == "GET":
+            return jsonify(restart_state())
+        return jsonify(restart(bool((request.get_json(silent=True) or {}).get("force"))))
+    except HubError as e:
+        return _err(e)
 
 
 @bp.post("/api/hub/leave")

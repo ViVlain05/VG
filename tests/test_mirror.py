@@ -249,9 +249,28 @@ def test_queue():
     cc.AUTO_RUN = False
 
 
+def test_subchats():
+    a, b = SID.replace("1", "5"), SID.replace("1", "6")
+    put("p1", [msg("p", "user", "основа", 1), msg("q", "assistant", "ответ основы", 2)])
+    d = cc_mirror.folder()
+    for i in ("local_up", "local_kid"):
+        (d / f"{i}.json").write_text(json.dumps({"rev": "p1", "msgs": [msg("p", "user", "основа", 1), msg("q", "assistant", "ответ основы", 2)]}))
+    up, kid = index(app_id="local_up", sid=a, rev="p1", title="Zhenya"), index(app_id="local_kid", sid=b, rev="p1", title="Белки", parent="local_up")
+    cc_mirror.apply([kid, up])
+    by = {c.get("app_id"): c for c in cc.load()["chats"]}
+    assert by["local_kid"]["parent"] == by["local_up"]["id"] and not by["local_up"].get("parent")
+    from app import server
+    r = server.create_app().test_client().post("/cc/api/send", json={"chat": None, "parent": by["local_up"]["id"], "text": "вопрос"}).get_json()
+    c = r["chat"]
+    assert c["parent"] == by["local_up"]["id"] and c["cwd"] == by["local_up"]["cwd"] and c["project"] == by["local_up"]["project"], r
+    sent = cc._with_history(c, r["messages"][-1])["text"]
+    assert "ответ основы" in sent and sent.endswith("вопрос") and sent.startswith("<system-reminder>")
+    assert cc._with_history({**c, "session_id": "x"}, r["messages"][-1])["text"] == "вопрос"
+
+
 if __name__ == "__main__":
     ve_llm.STAGE = Path(HOME) / ".vg_llm"
-    for f in (test_reading, test_apply, test_old_import, test_turn_gate, test_queue):
+    for f in (test_reading, test_apply, test_old_import, test_turn_gate, test_queue, test_subchats):
         t = time.time()
         f()
         print("ok", f.__name__, f"{time.time() - t:.2f}s")

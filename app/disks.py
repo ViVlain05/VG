@@ -1,4 +1,4 @@
-"""«Диски» (Dima, 2026-12-25): Yandex Disk, the server's drive and (later) Google Drive as file managers side by side; files are
+"""«Диски» (Dima, 2026-12-25): Yandex Disk, the server's drive and Google Drive (app/gdrive.py) as file managers side by side; files are
 dragged from one to another. app/static/disks.js draws them.
 
 Yandex -> server and back goes straight between them at the server's speed: this computer only asks Yandex for a one-time link
@@ -602,7 +602,7 @@ SAFE = re.compile(r'[<>:"|?*\\\x00-\x1f]')
 
 def fit_name(name: str, to: str) -> str:
     """Yandex allows names Windows (the server) can't keep: «Интервью: дубль 1?» -> «Интервью_ дубль 1_»."""
-    if to == "yandex":
+    if to in ("yandex", "google"):
         return name
     n = SAFE.sub("_", name).rstrip(". ")[:200] or "_"
     return "_" + n if re.match(r"^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$", n, re.I) or n.lower() == ".trash" else n
@@ -711,12 +711,16 @@ def _walk(j: dict, src, p: str, is_dir: bool, size: int, dst, dp: str, files: li
     if j["stop"]:
         raise Stop
     if not is_dir:
+        if src.id == "google":                                               # Google's own documents get their size only now
+            size = _patient(j, lambda: src.measure(p, size))
         files.append([p, dp, size])
         return
     dirs.append(dp)
     taken: set[str] = set()
     for x in src.list(p):
         if src.id == "local" and src.real(join(p, x["name"])).is_symlink():
+            continue
+        if x.get("web") or x.get("short") and x["dir"]:                      # Google: has no file form; a shortcut may lead back up
             continue
         n = numbered(fit_name(x["name"], dst.id), taken, x["dir"])       # two names that became one after fitting
         taken.add(n)
@@ -854,6 +858,17 @@ def _items(k: str, paths) -> list[dict]:
     return out
 
 
+def not_yet(s, d) -> None:
+    """Google <-> another cloud (Dima, 2026-12-27: later)."""
+    if s is not d and "google" in (s.id, d.id) and "local" not in (s.id, d.id):
+        raise DiskError("Пока такая команда недоступна: между Google и другим диском файлы не копируются. Сначала скачай на компьютер")
+
+
+def _google_key():
+    from . import gdrive
+    return gdrive.client()
+
+
 # ------------------------------------------------------------------ routes
 @bp.before_request
 def _mine():
@@ -874,7 +889,7 @@ def _go(fn):
 def api_state():
     return jsonify(ok=True, home=Local.virt(HOME), win=IS_WIN, disks=[{"id": "server", "name": "Сервер", "on": D["server"].on(), "can": True},
                                    {"id": "yandex", "name": "Яндекс", "on": D["yandex"].on(), "can": bool(ya_id())},
-                                   {"id": "google", "name": "Google", "on": False, "can": False},
+                                   {"id": "google", "name": "Google", "on": D["google"].on(), "can": bool(_google_key())},
                                    {"id": "local", "name": "Компьютер", "on": True, "can": True}])
 
 
@@ -884,7 +899,10 @@ def api_list():
 
     def f():
         p = norm(b.get("p"))
-        items = disk(b.get("d")).list(p)
+        d = disk(b.get("d"))
+        items = d.list(p)
+        if d.id == "google" and d.keep(p):
+            return {"p": p, "items": items, "keep": True}
         items.sort(key=lambda x: (not x["dir"], [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", x["name"].lower())]))
         return {"p": p, "items": items}
     return _go(f)
@@ -957,6 +975,7 @@ def api_transfer():
 
     def f():
         s, d, dp = disk(b.get("from")), disk(b.get("to")), norm(b.get("p"))
+        not_yet(s, d)
         items = _items(b["from"], b.get("paths"))
         if s is d and s.id == "local" and not s.same(items[0]["p"], dp):
             return {"job": copy(s, items, d, dp)["id"]}

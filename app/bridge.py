@@ -64,6 +64,9 @@ def _path(p) -> Path:
     s = str(p or "").strip()
     if not s:
         raise ValueError("не указан путь")
+    if not IS_WIN:                    # a path from inside Windows: its copy on the Mac (app/cc_away.py)
+        from . import cc_away
+        s = cc_away.to_mac(s)
     p = Path(os.path.expandvars(os.path.expanduser(s)))
     return p if p.is_absolute() else HOME / p
 

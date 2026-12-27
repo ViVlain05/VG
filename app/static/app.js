@@ -692,8 +692,9 @@ VG.ccvpn = {
   mount() {
     const d = document.createElement("div");
     d.className = "ccvpn";
-    d.innerHTML = `<i></i><span>VPN выключен, Claude Code на компе остановлен</span><button>Переподключить</button>`;
+    d.innerHTML = `<i></i><span>VPN выключен, Claude Code на компе остановлен</span><button>Переподключить</button><button data-re class="hidden">Перезапустить Claude</button>`;
     d.querySelector("button").onclick = () => this.reconnect();
+    d.querySelector("[data-re]").onclick = () => VG.ccre.start();
     document.body.appendChild(d);
     this.el = d;
   },
@@ -703,6 +704,7 @@ VG.ccvpn = {
     const down = !!(pc && pc.online && cc.installed && !cc.ok);
     this.el.classList.toggle("show", down || !!this.wait);
     const b = this.el.querySelector("button");
+    VG.ccre.draw();
     if (this.wait) {
       const rep = cc.reply || {};
       if (rep.id === this.wait.id || Date.now() - this.wait.t > 90000) {
@@ -719,6 +721,51 @@ VG.ccvpn = {
     if (!r.ok) { VG.toast(r.error || "Не получилось"); return; }
     this.wait = { id: r.id, t: Date.now() };
     this.update(VG.jobs.pc);
+  },
+};
+
+/* ---------- «Перезапустить Claude» (app/hub.py): only in the owner's VG — in Settings → «Сервер» and in the red bar ---------- */
+VG.ccre = {
+  s: {}, own: false, _t: 0,
+  text() {
+    const s = this.s;
+    return s.state === "running" ? (s.step || "Перезапускаю") + "…" : s.state === "error" ? s.error : s.state === "done" ? "Перезапущен, отвечает" : "Если Claude на компе завис или не отвечает. Игры и программы там не закроются";
+  },
+  row() {
+    const s = this.s, run = s.state === "running";
+    return `<div class="srow" data-ccre><div class="stx"><b>Claude на сервере</b><small class="${s.state === "error" ? "bad" : ""}">${VG.esc(this.text())}</small></div>
+      <div class="sbtns"><button class="btn ghost" data-ccre-go${run ? " disabled" : ""}>${run ? "Перезапускаю…" : "Перезапустить"}</button></div></div>`;
+  },
+  draw() {
+    const r = document.querySelector("#set-hub [data-ccre]"), el = VG.ccvpn.el, run = this.s.state === "running";
+    if (r) r.outerHTML = this.row();
+    if (!el) return;
+    const b = el.querySelector("[data-re]");
+    b.classList.toggle("hidden", !this.own); b.disabled = run; b.textContent = run ? "Перезапускаю…" : "Перезапустить Claude";
+    el.querySelector("span").textContent = this.own && (run || this.s.state === "error") ? this.text() : "VPN выключен, Claude Code на компе остановлен";
+  },
+  async start(force) {
+    if (this.s.state === "running") return;
+    if (!force && !confirm("Перезапустить Claude на сервере?\n\nОтветы, которые он сейчас пишет там, оборвутся. Чаты и файлы останутся. Займёт около минуты.")) return;
+    const r = await VG.api("/api/hub/restart", { force: !!force }).catch(e => ({ ok: false, error: e.message }));
+    if (r.busy) {
+      if (confirm(`Сейчас Claude отвечает другим людям: ${r.busy}. Всё равно перезапустить?`)) return this.start(true);
+      return;
+    }
+    if (!r.ok) { this.s = { state: "error", error: r.error || "Не получилось" }; this.draw(); VG.toast(this.s.error); return; }
+    this.s = r; this.draw(); this.poll(Date.now());
+  },
+  poll(t0) {
+    clearTimeout(this._t);
+    this._t = setTimeout(async () => {
+      const r = await VG.api("/api/hub/restart").catch(() => null);
+      if (r && r.ok && r.state !== "idle") this.s = r;                 // one missed answer is not the end: the server may be starting
+      if (this.s.state === "running" && Date.now() - t0 > 480000) this.s = { state: "error", error: "Комп не ответил" };
+      this.draw();
+      if (this.s.state === "running") return this.poll(t0);
+      VG.toast(this.s.state === "done" ? "Claude на сервере перезапущен" : this.s.error || "Не получилось");
+      if (this.s.state === "done") VG.jobs.load();
+    }, 1500);
   },
 };
 
@@ -958,10 +1005,12 @@ $("set-devList").addEventListener("click", async e => {
 VG.hub = {
   d: {}, devs: null, code: null,
   async load() {
-    const [g, o, br, sy] = await Promise.all([VG.api("/api/hub").catch(() => ({})), VG.api("/api/hub/devices").catch(() => null),
+    this.d = await VG.api("/api/hub").catch(() => ({})) || {}; VG.ccre.own = !!this.d.owner;
+    if (this.d.owner) this.render();       // the restart button must be there also when the server itself is stuck
+    const [o, br, sy] = await Promise.all([VG.api("/api/hub/devices").catch(() => null),
       VG.api("/api/bridge").catch(() => null), VG.api("/api/sync").catch(() => null)]);
     VG.fb?.check();
-    this.d = g || {}; this.devs = o && o.ok ? o : null; this.br = br && br.ok ? br : null; this.sy = sy && sy.ok ? sy : null;
+    this.asked = true; this.devs = o && o.ok ? o : null; this.br = br && br.ok ? br : null; this.sy = sy && sy.ok ? sy : null;
     this.render();
   },
   /* the working folder (app/sync.py): a folder here mirrors ~/sync on the server, both ways */
@@ -1005,7 +1054,7 @@ VG.hub = {
   },
   render() {
     const box = $("set-hub"), gb = (b) => (b / 2 ** 30).toFixed(1).replace(".", ",") + " ГБ";
-    let h = "";
+    let h = this.d.owner ? VG.ccre.row() : "";
     if (this.devs) {                       // the owner: this Mac reaches the server
       h += `<div class="srow"><div class="stx"><b>Подключить человека</b><small>Выбери, что ему можно, и отправь код</small></div>
         <div class="sbtns"><button class="btn primary" data-give>Новый код</button></div></div>`;
@@ -1016,6 +1065,8 @@ VG.hub = {
           <small>${dv.quota ? `диск ${gb(dv.used || 0)} из ${gb(dv.quota)}` : "без диска"}${x.claude === false ? " · без Claude Code" : `${f.limit ? ` · 5 ч ${pc(f.spent)}% из ${f.limit}%` : ""} · неделя ${pc(b.spent)}% из ${b.limit}%`}</small></div>
           <div class="sbtns"><button class="btn ghost" data-tune>Настроить</button><button class="btn ghost" data-revoke>Отключить</button></div></div>`;
       }
+    } else if (this.d.owner) {
+      h += `<div class="srow"><div class="stx"><b>Подключить человека</b><small>${this.asked ? "Сервер сейчас не отвечает" : "Связываюсь с сервером…"}</small></div></div>`;
     } else if (this.d.connected) {          // a paired device
       const st = this.d.storage || {};
       h += `<div class="srow"><div class="stx"><b>${VG.esc(this.d.name)} · подключено</b>
@@ -1071,6 +1122,7 @@ $("set-hub").addEventListener("click", async e => {
   if (t.closest("[data-sync-open]")) return VG.api("/api/sync/open", {});
   if (t.closest("[data-sync-now]")) { VG.hub.sy.busy = true; VG.hub.render(); const r = await VG.api("/api/sync/now", {}).catch(() => null); if (r) VG.hub.sy = r; return VG.hub.render(); }
   if (t.closest("[data-pair]")) return VG.hub.openPair();
+  if (t.closest("[data-ccre-go]")) return VG.ccre.start();
   if (t.closest("[data-give]")) return VG.give.open(null);
   if (t.closest("[data-tune]")) return VG.give.open((VG.hub.devs?.devices || []).find(x => x.id === t.closest(".srow").dataset.id));
   if (t.closest("[data-revoke]")) {
